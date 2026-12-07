@@ -1,13 +1,13 @@
 # Moduł Loony dla Venoma
 
-Moduł montuje Web Pilot i router Loona-Robot w istniejącym backendzie Venoma.
+Moduł udostępnia natywny ekran Loony i montuje wspólny router Loona-Robot w backendzie Venoma.
 Sterownik jest instalowaną paczką Python. Venom tworzy jeden kontroler Loony na czas życia backendu.
 Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozostawia sesję pilota nieaktywną.
 
 ## Instalacja i konfiguracja
 
 Zachowaj checkout modułu pod `/home/ubuntu/venom/modules/venom-module-loona`.
-Stamtąd Venom odczyta `module.json` i zbuduje ekran wejściowy frontendu.
+Stamtąd Venom odczyta `module.json` i zbuduje ekran sterowania.
 Podłącz istniejące zależności frontendu Venoma tak jak w module Rider:
 
 ```bash
@@ -22,7 +22,7 @@ z lokalnego katalogu:
 VENOM=/home/ubuntu/venom
 WHEELS=/ścieżka/do/wheeli
 "$VENOM/.venv/bin/python" -m pip install --no-index --find-links "$WHEELS" \
-  "$WHEELS/venom_module_loona-0.1.0-py3-none-any.whl"
+  "$WHEELS/venom_module_loona-0.2.0-py3-none-any.whl"
 ```
 
 Umieść w tym katalogu wheel `loona-robot` oraz ewentualne zależności, których
@@ -61,16 +61,15 @@ manifest:/home/ubuntu/venom/modules/venom-module-loona/module.json
 ```
 
 Wygeneruj standardową nawigację modułów Venoma i uruchom istniejący profil.
-Wybierz **Robot Loona** w menu. Web Pilot jest osadzony na stronie `/loona` i korzysta z widoku `/api/loona/pilot/` w tym samym serwisie Venoma.
-Trasy sterownika są pod `/api/loona/v1`. Standardowy proxy Venoma obsługuje
-obie ścieżki bez dodatkowego portu HTTP.
+Wybierz **Robot Loona** w menu. Widok `/loona` zawiera kontrolki sesji, ruchu i pokazów, telemetrię, dziennik oraz podgląd i audio WebRTC. Używa motywu oraz języka Venoma.
+Trasy sterownika są pod `/api/loona/v1`. Standardowe wejście HTTP Venoma obsługuje ekran i API na tym samym porcie. Poprzedni adres `/api/loona/pilot/` prowadzi do `/loona`.
 
 ## Sesja i obserwacja
 
 Panel używa uprawnień operatora Venoma. Żądania mutujące wymagają tego samego
 originu i stosują politykę mutacji środowiska. Uprawniony STOP zachowuje
 pierwszeństwo. Podgląd stanu i dostawca obserwacji integracji czytają ostatni
-wynik bez podtrzymywania sesji. Aktywny Web Pilot odpowiada za własne
+wynik bez podtrzymywania sesji. Aktywny panel odpowiada za własne
 podtrzymanie po jawnym otwarciu sesji.
 
 Ta wersja udostępnia ręczną obsługę i pasywną obserwację. Sterowanie z rozmowy

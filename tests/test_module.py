@@ -67,13 +67,14 @@ def module(monkeypatch, tmp_path):
     return app
 
 
-def test_hosted_panel_uses_passive_status_and_shared_routes(module):
+def test_native_view_redirect_uses_passive_status_and_shared_routes(module):
     with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
         controller = module.state.loona_service.controller
         assert client.get("/api/loona/v1/configuration").json() == {"configured": True}
-        panel = client.get("/api/loona/pilot/")
-        assert panel.status_code == 200
-        assert "/api/loona/v1" in panel.text
+        panel = client.get("/api/loona/pilot/", follow_redirects=False)
+        assert panel.status_code == 307
+        assert panel.headers["location"] == "/loona"
+        assert client.get("/api/loona/pilot/panel.js").status_code == 404
         assert client.get("/api/loona/v1/setup").status_code == 404
         assert client.get("/api/loona/v1/status").status_code == 200
         assert controller.touch_calls == [False]
@@ -172,7 +173,7 @@ def test_verified_proxy_keeps_the_panel_and_api_on_the_same_origin(module, monke
         client=("127.0.0.1", 50000),
         headers=proxy_headers,
     ) as client:
-        assert client.get("/api/loona/pilot/").status_code == 200
+        assert client.get("/api/loona/pilot/", follow_redirects=False).status_code == 307
         assert (
             client.post(
                 "/api/loona/v1/stop", headers={"Origin": proxy_origin}

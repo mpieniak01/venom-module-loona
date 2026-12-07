@@ -6,7 +6,8 @@ from collections.abc import AsyncIterator
 from contextvars import ContextVar
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from loona_robot.http import create_router, create_web_router
+from fastapi.responses import RedirectResponse
+from loona_robot.http import create_router
 from venom_core.api.transport_access import require_operator_request
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
@@ -82,12 +83,8 @@ router.include_router(
         passive_status=True,
     )
 )
-router.include_router(
-    create_web_router(
-        _controller,
-        prefix=PILOT_PREFIX,
-        api_prefix=API_PREFIX,
-        passive_status=True,
-        standalone_setup=False,
-    )
-)
+
+
+@router.get(f"{PILOT_PREFIX}/", include_in_schema=False)
+def redirect_legacy_pilot() -> RedirectResponse:
+    return RedirectResponse("/loona", status_code=307)

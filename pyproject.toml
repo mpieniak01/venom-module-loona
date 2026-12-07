@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "venom-module-loona"
-version = "0.1.0"
-description = "Optional Venom hosting adapter for the Loona-Robot controller and Web Pilot"
+version = "0.2.0"
+description = "Optional Venom module for native Loona control and media"
 requires-python = ">=3.13"
 dependencies = ["loona-robot[http]==0.1.0"]
 
