@@ -1,0 +1,79 @@
+# Moduł Loony dla Venoma
+
+Moduł montuje Web Pilot i router Loona-Robot w istniejącym backendzie Venoma.
+Sterownik jest instalowaną paczką Python. Venom tworzy jeden kontroler Loony na czas życia backendu.
+Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozostawia sesję pilota nieaktywną.
+
+## Instalacja i konfiguracja
+
+Zachowaj checkout modułu pod `/home/ubuntu/venom/modules/venom-module-loona`.
+Stamtąd Venom odczyta `module.json` i zbuduje ekran wejściowy frontendu.
+Podłącz istniejące zależności frontendu Venoma tak jak w module Rider:
+
+```bash
+cd /home/ubuntu/venom/modules/venom-module-loona
+ln -sT ../../web-next/node_modules node_modules
+```
+W środowisku Venoma zainstaluj sprawdzone paczki obu repozytoriów. Moduł
+wymaga `loona-robot[http]==0.1.0`. Przykład instalacji przygotowanych wheelów
+z lokalnego katalogu:
+
+```bash
+VENOM=/home/ubuntu/venom
+WHEELS=/ścieżka/do/wheeli
+"$VENOM/.venv/bin/python" -m pip install --no-index --find-links "$WHEELS" \
+  "$WHEELS/venom_module_loona-0.1.0-py3-none-any.whl"
+```
+
+Umieść w tym katalogu wheel `loona-robot` oraz ewentualne zależności, których
+nie ma w środowisku Venoma. Sam start używa już zainstalowanych paczek.
+
+Utwórz prywatny plik TOML poza repozytorium i wskaż jego pełną ścieżkę w profilu uruchomienia Venoma.
+Przykład dla użytkownika `ubuntu`:
+
+```toml
+host = "ADRES_IP_ROBOTA"
+certificate_sha256 = "ZWERYFIKOWANY_ODCISK_SHA256"
+profile = "account.json"
+
+[tls]
+ca = "ca.pem"
+client_cert = "client.pem"
+client_key = "client.key"
+```
+
+Podstaw dane robota i działający profil konta Loony. Profil oraz klucz trzymaj
+w prywatnym katalogu czytelnym dla procesu Venoma. W module ustawienia sprzętu
+są przypisywane przez konfigurację hosta. Zmiana pliku wymaga ponownego
+uruchomienia backendu.
+
+W istniejącym profilu Venoma ustaw:
+
+```dotenv
+LOONA_CONFIG_PATH=/home/ubuntu/.config/venom/loona/loona.local.toml
+NEXT_PUBLIC_FEATURE_LOONA=true
+```
+
+Do listy `API_OPTIONAL_MODULES` dopisz, zachowując istniejące wpisy:
+
+```text
+manifest:/home/ubuntu/venom/modules/venom-module-loona/module.json
+```
+
+Wygeneruj standardową nawigację modułów Venoma i uruchom istniejący profil.
+Menu prowadzi do `/loona`, skąd otworzysz Web Pilot pod `/api/loona/pilot/`.
+Trasy sterownika są pod `/api/loona/v1`. Standardowy proxy Venoma obsługuje
+obie ścieżki bez dodatkowego portu HTTP.
+
+## Sesja i obserwacja
+
+Panel używa uprawnień operatora Venoma. Żądania mutujące wymagają tego samego
+originu i stosują politykę mutacji środowiska. Uprawniony STOP zachowuje
+pierwszeństwo. Podgląd stanu i dostawca obserwacji integracji czytają ostatni
+wynik bez podtrzymywania sesji. Aktywny Web Pilot odpowiada za własne
+podtrzymanie po jawnym otwarciu sesji.
+
+Ta wersja udostępnia ręczną obsługę i pasywną obserwację. Sterowanie z rozmowy
+pozostaje etapem po uzgodnieniu własności sesji i reakcji na utratę połączenia.
+Tryb samodzielny Loona-Robot wyłącz przed podłączeniem modułu do fizycznego
+urządzenia.

@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+.venv/
+docs_dev/
+.env
+.env.*
+loona.local.toml
+account.json
+*.pem
+*.key
+node_modules
