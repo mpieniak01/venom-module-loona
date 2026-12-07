@@ -1,0 +1,206 @@
+"""Contract checks use a fake controller and never access a robot."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from venom_core.api.schemas.integrations import IntegrationObservation
+
+from venom_module_loona import service
+from venom_module_loona.api import routes
+from venom_module_loona.integrations import observe_integration
+
+ORIGIN = "http://127.0.0.1:3300"
+
+
+class FakeController:
+    def __init__(self, _path):
+        self.touch_calls = []
+        self.commands = []
+        self.close_timeout = None
+        self.readings = None
+
+    def info(self):
+        return {"configured": True}
+
+    def status(self, *, touch=True):
+        self.touch_calls.append(touch)
+        return {
+            "phase": "idle",
+            "mode": None,
+            "posture": None,
+            "busy": False,
+            "media": None,
+            "events": [],
+            "drive_state": "unknown",
+            "readings": self.readings,
+        }
+
+    def submit(self, action, parameters):
+        self.commands.append((action, parameters))
+        return {
+            "id": str(uuid4()),
+            "action": action,
+            "state": "queued",
+            "created_at": datetime.now(UTC),
+            "updated_at": datetime.now(UTC),
+            "detail": None,
+        }
+
+    def close(self, *, timeout):
+        self.close_timeout = timeout
+
+
+@pytest.fixture
+def module(monkeypatch, tmp_path):
+    config_file = tmp_path / "loona.local.toml"
+    config_file.write_text("", encoding="utf-8")
+    monkeypatch.setenv("LOONA_CONFIG_PATH", str(config_file))
+    monkeypatch.setattr(service, "LoonaController", FakeController)
+    app = FastAPI()
+    app.include_router(routes.router)
+    return app
+
+
+def test_native_view_redirect_uses_passive_status_and_shared_routes(module):
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        controller = module.state.loona_service.controller
+        assert client.get("/api/loona/v1/configuration").json() == {"configured": True}
+        panel = client.get("/api/loona/pilot/", follow_redirects=False)
+        assert panel.status_code == 307
+        assert panel.headers["location"] == "/loona"
+        assert client.get("/api/loona/pilot/panel.js").status_code == 404
+        assert client.get("/api/loona/v1/setup").status_code == 404
+        assert client.get("/api/loona/v1/status").status_code == 200
+        assert controller.touch_calls == [False]
+        assert controller.commands == []
+    assert controller.close_timeout == 1.5
+    assert not hasattr(module.state, "loona_service")
+
+
+def test_read_only_environment_rejects_mutation_and_allows_explicit_stop(
+    module, monkeypatch
+):
+    def deny(**_):
+        raise PermissionError
+
+    monkeypatch.setattr(routes, "ensure_module_mutation_allowed", deny)
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        assert (
+            client.post("/api/loona/v1/pilot", headers={"Origin": ORIGIN}).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/loona/v1/stop", headers={"Origin": "http://other.example"}
+            ).status_code
+            == 403
+        )
+        assert client.post("/api/loona/v1/stop").status_code == 403
+        assert (
+            client.post("/api/loona/v1/stop", headers={"Origin": ORIGIN}).status_code
+            == 202
+        )
+        assert module.state.loona_service.controller.commands == [("stop", {})]
+
+
+def test_foreign_transport_cannot_open_panel(module):
+    with TestClient(module, base_url=ORIGIN, client=("192.0.2.11", 50000)) as client:
+        assert client.get("/api/loona/pilot/").status_code == 403
+        assert client.get("/api/loona/v1/status").status_code == 403
+
+
+def test_missing_configuration_is_visible_without_starting_hardware(
+    module, monkeypatch
+):
+    monkeypatch.delenv("LOONA_CONFIG_PATH")
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        assert module.state.loona_service.controller is None
+        assert client.get("/api/loona/v1/configuration").json() == {"configured": False}
+        assert client.get("/api/loona/v1/status").status_code == 503
+
+
+def test_observation_uses_only_cached_readings(module):
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)):
+        controller = module.state.loona_service.controller
+        unknown = IntegrationObservation.model_validate(
+            asyncio.run(observe_integration(module))
+        )
+        assert unknown.connectivity == "unknown"
+        assert unknown.resources[0].state == "unverified"
+        time = datetime.now(UTC).isoformat()
+        controller.readings = {"time": time, "age_seconds": 5}
+        fresh = IntegrationObservation.model_validate(
+            asyncio.run(observe_integration(module))
+        )
+        assert fresh.connectivity == "ok"
+        assert fresh.resources[0].state == "connected"
+        assert fresh.resources[0].observed_at == time
+        controller.readings = {"time": time, "age_seconds": 61}
+        stale = IntegrationObservation.model_validate(
+            asyncio.run(observe_integration(module))
+        )
+        assert stale.connectivity == "unknown"
+        assert stale.resources[0].state == "stale"
+        assert controller.touch_calls == [False, False, False]
+        assert controller.commands == []
+
+
+def test_verified_proxy_keeps_the_panel_and_api_on_the_same_origin(module, monkeypatch):
+    from venom_core.api.transport_access import TransportAccessMiddleware
+    from venom_core.config import SETTINGS
+
+    proxy_origin = "http://192.0.2.2:3300"
+    foreign_allowed_origin = "http://192.0.2.7:3300"
+    monkeypatch.setattr(SETTINGS, "VENOM_OPERATOR_ACCESS", "trusted_lan")
+    monkeypatch.setattr(
+        SETTINGS, "VENOM_LAN_ORIGINS", f"{proxy_origin},{foreign_allowed_origin}"
+    )
+    module.add_middleware(TransportAccessMiddleware)
+    proxy_headers = {
+        "X-Venom-Proxy": "1",
+        "X-Venom-Shared-Entry": "1",
+        "X-Venom-Client-Address": "192.0.2.20",
+    }
+    with TestClient(
+        module,
+        base_url=proxy_origin,
+        client=("127.0.0.1", 50000),
+        headers=proxy_headers,
+    ) as client:
+        assert client.get("/api/loona/pilot/", follow_redirects=False).status_code == 307
+        assert (
+            client.post(
+                "/api/loona/v1/stop", headers={"Origin": proxy_origin}
+            ).status_code
+            == 202
+        )
+        assert (
+            client.post(
+                "/api/loona/v1/stop", headers={"Origin": foreign_allowed_origin}
+            ).status_code
+            == 403
+        )
+        assert module.state.loona_service.controller.commands == [("stop", {})]
+
+
+def test_two_hosts_get_distinct_controllers(module):
+    second = FastAPI()
+    second.include_router(routes.router)
+    with (
+        TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as first,
+        TestClient(second, base_url=ORIGIN, client=("127.0.0.1", 50000)) as other,
+    ):
+        first_controller = module.state.loona_service.controller
+        second_controller = second.state.loona_service.controller
+        assert first_controller is not second_controller
+        assert first.get("/api/loona/v1/status").status_code == 200
+        assert other.get("/api/loona/v1/status").status_code == 200
+        assert first.get("/api/loona/v1/status").status_code == 200
+        assert first_controller.touch_calls == [False, False]
+        assert second_controller.touch_calls == [False]

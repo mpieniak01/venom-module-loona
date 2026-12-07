@@ -1,0 +1,219 @@
+"use client";
+
+import { Camera, Headphones, Mic, VideoOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+
+import { LoonaMediaSession, type LoonaMediaState } from "../lib/loona-webrtc";
+import styles from "./loona-media.module.css";
+
+const labels = {
+  pl: {
+    title: "Kamera i audio",
+    video: "Obraz z kamery Loony",
+    start: "Uruchom podgląd",
+    stop: "Zamknij podgląd",
+    listen: "Odsłuch Loony",
+    talk: "Przytrzymaj, aby mówić",
+    talking: "Mikrofon nadaje do Loony.",
+    off: "Wyłączone",
+    needPilot: "Otwórz sesję pilota, aby uruchomić podgląd.",
+    ready: "Podgląd kamery jest wyłączony.",
+    opening: "Otwieranie podglądu…",
+    connecting: "Łączenie obrazu i dźwięku…",
+    awaiting: "Oczekiwanie na obraz…",
+    connected: "Połączono",
+    reconnecting: "Odzyskiwanie połączenia…",
+    inUse: "Podgląd działa w innym widoku.",
+    unsupported: "Ta przeglądarka nie obsługuje podglądu H.264 przez WebRTC.",
+    timeout: "Przekroczono czas łączenia z kamerą.",
+    connection: "Sesja audio i wideo została przerwana.",
+    microphone: "Mikrofon niedostępny. Sprawdź uprawnienia przeglądarki.",
+    listening: "Odsłuch niedostępny. Sprawdź ustawienia dźwięku przeglądarki.",
+  },
+  en: {
+    title: "Camera and audio",
+    video: "Video from Loona’s camera",
+    start: "Start preview",
+    stop: "Close preview",
+    listen: "Listen to Loona",
+    talk: "Hold to talk",
+    talking: "Microphone is transmitting to Loona.",
+    off: "Off",
+    needPilot: "Open the pilot session to start the preview.",
+    ready: "Camera preview is off.",
+    opening: "Starting preview…",
+    connecting: "Connecting video and audio…",
+    awaiting: "Waiting for video…",
+    connected: "Connected",
+    reconnecting: "Reconnecting…",
+    inUse: "Preview is active in another view.",
+    unsupported: "This browser does not support H.264 preview over WebRTC.",
+    timeout: "The camera connection timed out.",
+    connection: "The audio and video session ended unexpectedly.",
+    microphone: "Microphone unavailable. Check your browser permissions.",
+    listening: "Listening unavailable. Check your browser’s sound settings.",
+  },
+  de: {
+    title: "Kamera und Audio",
+    video: "Bild von Loonas Kamera",
+    start: "Vorschau starten",
+    stop: "Vorschau schließen",
+    listen: "Loona anhören",
+    talk: "Zum Sprechen gedrückt halten",
+    talking: "Das Mikrofon überträgt an Loona.",
+    off: "Aus",
+    needPilot: "Öffne die Steuerungssitzung, um die Vorschau zu starten.",
+    ready: "Die Kameravorschau ist ausgeschaltet.",
+    opening: "Vorschau wird gestartet…",
+    connecting: "Video und Audio werden verbunden…",
+    awaiting: "Warte auf das Kamerabild…",
+    connected: "Verbunden",
+    reconnecting: "Verbindung wird wiederhergestellt…",
+    inUse: "Die Vorschau ist in einer anderen Ansicht aktiv.",
+    unsupported: "Dieser Browser unterstützt keine H.264-Vorschau über WebRTC.",
+    timeout: "Zeitüberschreitung beim Verbinden mit der Kamera.",
+    connection: "Die Audio- und Videositzung wurde unerwartet beendet.",
+    microphone: "Mikrofon nicht verfügbar. Prüfe die Browserberechtigungen.",
+    listening: "Wiedergabe nicht verfügbar. Prüfe die Audioeinstellungen des Browsers.",
+  },
+} as const;
+
+const disconnected: LoonaMediaState = {
+  phase: "closed",
+  hasVideo: false,
+  hasAudio: false,
+  listening: false,
+  talking: false,
+};
+
+export function LoonaMedia({ active, language }: { active: boolean; language: keyof typeof labels }) {
+  const t = labels[language];
+  const video = useRef<HTMLVideoElement>(null);
+  const audio = useRef<HTMLAudioElement>(null);
+  const session = useRef<LoonaMediaSession | null>(null);
+  const [state, setState] = useState<LoonaMediaState>(disconnected);
+  const open = state.phase !== "closed";
+
+  useEffect(() => {
+    if (!active) session.current?.close();
+  }, [active]);
+
+  useEffect(() => {
+    function releaseMicrophone() {
+      session.current?.stopTalking();
+    }
+    function onVisibilityChange() {
+      if (document.hidden) releaseMicrophone();
+    }
+    function closeSession() {
+      const current = session.current;
+      session.current = null;
+      current?.close();
+    }
+
+    window.addEventListener("blur", releaseMicrophone);
+    function onPageHide() {
+      session.current?.close();
+    }
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("blur", releaseMicrophone);
+      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      closeSession();
+    };
+  }, []);
+
+  function togglePreview() {
+    if (session.current) {
+      session.current.close();
+      return;
+    }
+    if (!active || !video.current || !audio.current) return;
+    const next = new LoonaMediaSession(video.current, audio.current, (value) => {
+      if (session.current !== next) return;
+      if (value.phase === "closed") session.current = null;
+      setState(value);
+    });
+    session.current = next;
+    setState({ ...disconnected, phase: "opening" });
+    void next.start();
+  }
+
+  const stateText = state.phase === "closed" ? t.off
+    : state.phase === "connected" && !state.hasVideo ? t.awaiting
+    : t[state.phase];
+  const emptyText = open ? stateText : active ? t.ready : t.needPilot;
+  const tone = state.phase === "connected" && state.hasVideo ? "success" : open ? "warning" : "neutral";
+
+  return (
+    <div className={styles.media}>
+      <div className={styles.header}>
+        <h2 className={styles.title}>
+          <Camera size={18} aria-hidden="true" />
+          {t.title}
+        </h2>
+        <Badge tone={tone} role="status">{stateText}</Badge>
+      </div>
+      <div className={styles.preview}>
+        <video ref={video} className={styles.video} autoPlay playsInline muted aria-label={t.video} />
+        {!state.hasVideo && (
+          <div className={styles.placeholder}>
+            <VideoOff size={28} aria-hidden="true" />
+            <p>{emptyText}</p>
+          </div>
+        )}
+      </div>
+      <audio ref={audio} muted />
+      <div className={styles.controls}>
+        <Button size="sm" variant={open ? "secondary" : "primary"} onClick={togglePreview} disabled={!active && !open}>
+          {open ? <VideoOff size={16} aria-hidden="true" /> : <Camera size={16} aria-hidden="true" />}
+          {open ? t.stop : t.start}
+        </Button>
+        <Button
+          size="sm"
+          variant={state.listening ? "primary" : "secondary"}
+          disabled={!state.hasAudio}
+          aria-pressed={state.listening}
+          onClick={() => void session.current?.toggleListening()}
+        >
+          <Headphones size={16} aria-hidden="true" />{t.listen}
+        </Button>
+        <Button
+          size="sm"
+          variant={state.talking ? "primary" : "secondary"}
+          className={styles.pushToTalk}
+          disabled={state.phase !== "connected"}
+          aria-pressed={state.talking}
+          onPointerDown={(event) => {
+            if (!event.isPrimary || event.button !== 0) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            void session.current?.startTalking();
+          }}
+          onPointerUp={() => session.current?.stopTalking()}
+          onPointerCancel={() => session.current?.stopTalking()}
+          onLostPointerCapture={() => session.current?.stopTalking()}
+          onBlur={() => session.current?.stopTalking()}
+          onKeyDown={(event) => {
+            if (event.key !== " " && event.key !== "Enter") return;
+            event.preventDefault();
+            if (!event.repeat) void session.current?.startTalking();
+          }}
+          onKeyUp={(event) => {
+            if (event.key !== " " && event.key !== "Enter") return;
+            event.preventDefault();
+            session.current?.stopTalking();
+          }}
+        >
+          <Mic size={16} aria-hidden="true" />{t.talk}
+        </Button>
+      </div>
+      {state.talking && <p className={styles.talking} role="status">{t.talking}</p>}
+      {state.issue && <p className={styles.issue} role="alert">{t[state.issue]}</p>}
+    </div>
+  );
+}

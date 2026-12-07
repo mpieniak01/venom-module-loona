@@ -1,0 +1,300 @@
+"use client";
+
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Download, RefreshCw, Square } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useLanguage } from "@/lib/i18n";
+import { LoonaMedia } from "./components/loona-media";
+import type { LoonaStatus } from "./lib/loona-api";
+import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
+import { useLoona } from "./lib/use-loona";
+import styles from "./loona.module.css";
+
+const directions = [
+  ["forward", ArrowUp, styles.forward],
+  ["left", ArrowLeft, styles.left],
+  ["backward", ArrowDown, styles.backward],
+  ["right", ArrowRight, styles.right],
+] as const;
+
+const phaseLabel = {
+  idle: "idle",
+  reading: "reading",
+  connecting: "connecting",
+  active: "active",
+  "dance-starting": "danceStarting",
+  dancing: "dancing",
+} as const;
+
+function Panel({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+  return (
+    <section className={styles.panel}>
+      <div className={styles.panelHeader}>
+        <h2 className={styles.panelTitle}>{title}</h2>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function timeLabel(value: string, language: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleTimeString(language);
+}
+
+function Telemetry({ status, language, labels }: {
+  status: LoonaStatus | null;
+  language: string;
+  labels: LoonaLabels;
+}) {
+  const reading = status?.readings;
+  const mode = status?.mode ?? reading?.mode;
+  const posture = status?.posture ?? reading?.posture;
+  const metrics = [
+    [labels.battery, reading?.battery == null ? "—" : `${reading.battery}%`],
+    [labels.firmware, reading?.firmware ?? "—"],
+    [labels.volume, reading?.volume ?? "—"],
+    [labels.mode, mode === 1000 ? "Pilot" : mode ?? "—"],
+    [labels.posture, posture === 40000 ? labels.folded : posture === 50000 ? labels.upright : "—"],
+  ] as const;
+
+  return (
+    <Panel title={labels.telemetry} action={
+      <span className={styles.muted}>
+        {reading ? `${labels.lastReading} · ${timeLabel(reading.time, language)}` : labels.noReadings}
+      </span>
+    }>
+      <dl className={styles.metrics}>
+        {metrics.map(([label, value]) => (
+          <div className={styles.metric} key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Panel>
+  );
+}
+
+function Journal({ labels, language, events, disabled, addNote }: {
+  labels: LoonaLabels;
+  language: string;
+  events: LoonaStatus["events"];
+  disabled: boolean;
+  addNote: (text: string) => Promise<boolean>;
+}) {
+  const [note, setNote] = useState("");
+
+  function download() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(events, null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "loona-journal.json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 500);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const text = note.trim();
+    if (!disabled && text && await addNote(text)) setNote(current => current === note ? "" : current);
+  }
+
+  return (
+    <Panel title={labels.journal} action={
+      <Button variant="secondary" size="sm" onClick={download} disabled={!events.length}>
+        <Download size={15} aria-hidden="true" />{labels.download}
+      </Button>
+    }>
+      {!events.length ? <p className={styles.empty}>{labels.noEvents}</p> : (
+        <ol className={styles.events}>
+          {events.slice().reverse().map(event => (
+            <li key={event.id}>
+              <time dateTime={event.time}>{timeLabel(event.time, language)}</time>
+              <span>{event.message}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <form className={styles.note} onSubmit={submit}>
+        <label htmlFor="loona-note" className={styles.field}>
+          <span>{labels.note}</span>
+          <input id="loona-note" className={styles.fieldControl} value={note}
+            maxLength={280} onChange={event => setNote(event.target.value)} />
+        </label>
+        <Button type="submit" variant="secondary" size="sm" disabled={disabled || !note.trim()}>{labels.saveNote}</Button>
+      </form>
+    </Panel>
+  );
+}
+
+export default function LoonaPage() {
+  const { language } = useLanguage();
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const element = page.current;
+    const main = element?.closest("main");
+    const shell = main?.parentElement;
+    if (!element || !main || !shell) return;
+
+    let observed: Element | null = null;
+    const resize = new ResizeObserver(update);
+    const layout = new MutationObserver(update);
+
+    function update() {
+      if (!element || !main) return;
+      let topBar = main.previousElementSibling;
+      while (topBar && !["sticky", "fixed"].includes(getComputedStyle(topBar).position)) {
+        topBar = topBar.previousElementSibling;
+      }
+      if (topBar !== observed) {
+        if (observed) resize.unobserve(observed);
+        if (topBar) resize.observe(topBar);
+        observed = topBar;
+      }
+      const top = topBar ? Math.max(0, Number.parseFloat(getComputedStyle(topBar).top) || 0) : 0;
+      const height = topBar?.getBoundingClientRect().height ?? 0;
+      element.style.setProperty("--loona-toolbar-top", (top + height + 8) + "px");
+    }
+
+    layout.observe(shell, { childList: true });
+    update();
+    window.addEventListener("resize", update);
+    return () => {
+      resize.disconnect();
+      layout.disconnect();
+      window.removeEventListener("resize", update);
+      element.style.removeProperty("--loona-toolbar-top");
+    };
+  }, []);
+  const labels = loonaLabels[language];
+  const {
+    configured, status, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
+    readStatus, openPilot, closePilot, move, action, show, stop, addNote,
+  } = useLoona(labels);
+  const [ready, setReady] = useState(false);
+  const [selectedShow, setSelectedShow] = useState<number>();
+  const phase = status?.phase;
+  const canOpen = connected && configured === true && phase === "idle" && !busy;
+  const canClose = connected && ownsSession && phase !== "idle" && phase !== "reading";
+  const canStop = connected && Boolean(phase && phase !== "idle" && phase !== "reading");
+  const pilotActive = connected && ownsSession && phase === "active" && status?.mode === 1000;
+  const folded = status?.posture === 40000;
+  const canAct = pilotActive && ready && !busy;
+  const showNumber = capabilities?.shows.find(number => number === selectedShow) ?? capabilities?.shows[0];
+  const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy;
+  const connectionText = loading ? labels.loading : configured === false ? labels.notConfigured :
+    !connected || !phase ? labels.panelUnavailable :
+    checkingSession && phase !== "idle" ? labels.checkingSession :
+    phase === "active" && !ownsSession ? labels.otherSession : labels[phaseLabel[phase]];
+  const connectionTone = loading ? "neutral" :
+    configured === false ? "warning" : !connected ? "danger" : pilotActive ? "success" : "neutral";
+
+  useEffect(() => {
+    if (!canStop) return;
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.repeat) {
+        setReady(false);
+        void stop();
+      }
+    }
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [canStop, stop]);
+
+  return (
+    <div className={styles.page} ref={page}>
+      <header className={styles.header}>
+        <div className={styles.brand}>
+          <span className={styles.brandIcon}><Bot size={23} aria-hidden="true" /></span>
+          <h1>{labels.title}</h1>
+          <Badge className={styles.pill} tone={connectionTone} role="status">{connectionText}</Badge>
+        </div>
+        <div className={styles.toolbar}>
+          <Button size="sm" variant="secondary" disabled={!canRead} onClick={() => void readStatus()}>
+            <RefreshCw size={16} aria-hidden="true" />{labels.refresh}
+          </Button>
+          {canClose ? (
+            <Button size="sm" variant="secondary" title={labels.closeHint} onClick={() => { setReady(false); void closePilot(); }}>
+              {labels.close}
+            </Button>
+          ) : (
+            <Button size="sm" disabled={!canOpen} onClick={() => { setReady(false); void openPilot(); }}>{labels.open}</Button>
+          )}
+          <Button size="sm" variant="danger" className={styles.stop} disabled={!canStop}
+            title={labels.stopHint} aria-keyshortcuts="Escape" onClick={() => { setReady(false); void stop(); }}>
+            <Square size={15} aria-hidden="true" />{labels.stop}
+          </Button>
+        </div>
+      </header>
+
+      {configured === false && <p className={styles.notice}>{labels.setupHint}</p>}
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      {operation?.detail && operation.state !== "failed" && (
+        <p className={styles.notice} role="status"><strong>{labels.insight}</strong> · {operation.detail}</p>
+      )}
+
+      <div className={styles.grid}>
+        <div className={styles.stack}>
+          <section className={styles.panel}><LoonaMedia active={pilotActive} language={language} /></section>
+          <Telemetry status={status} language={language} labels={labels} />
+        </div>
+        <div className={styles.stack}>
+          <Panel title={labels.controls} action={
+            <Badge className={styles.pill} tone={canAct ? "success" : "neutral"}>
+              {status?.drive_state === "moving" ? labels.moving :
+                status?.drive_state === "stop_sent" ? labels.stopSent : labels.driveUnknown}
+            </Badge>
+          }>
+            <label className={styles.ready}>
+              <input type="checkbox" checked={ready} onChange={event => setReady(event.target.checked)} />
+              <span>{labels.ready}</span>
+            </label>
+            <div className={styles.pad} role="group" aria-label={labels.directions}>
+              {directions.map(([direction, Icon, cell]) => (
+                <button key={direction} type="button" className={`${styles.arrow} ${cell}`}
+                  disabled={!canAct || folded || !capabilities?.movements.includes(direction)}
+                  onClick={() => void move(direction, ready)}>
+                  <Icon size={24} aria-hidden="true" />
+                  <span>{labels[direction]}</span>
+                </button>
+              ))}
+            </div>
+          </Panel>
+
+          <Panel title={labels.actions}>
+            <div className={styles.actions}>
+              {folded && pilotActive && (
+                <Button size="sm" variant="secondary" disabled={!canAct} onClick={() => void action("stand", ready)}>
+                  {labels.stand}
+                </Button>
+              )}
+              {capabilities?.actions.map(({ id }) => (
+                <Button key={id} size="sm" variant="secondary" disabled={!canAct || folded}
+                  onClick={() => void action(id, ready)}>{labels[id]}</Button>
+              ))}
+            </div>
+            <div className={styles.show}>
+              <label className={styles.field}>
+                <span>{labels.showNumber}</span>
+                <select className={styles.fieldControl} value={showNumber ?? ""}
+                  disabled={!canOpen || showNumber === undefined}
+                  onChange={event => setSelectedShow(Number(event.target.value))}>
+                  {capabilities?.shows.map(number => <option key={number} value={number}>{number}</option>)}
+                </select>
+              </label>
+              <Button size="sm" variant="secondary" disabled={!canOpen || !ready || showNumber === undefined}
+                onClick={() => { if (showNumber !== undefined) void show(showNumber, ready); }}>
+                {labels.show}
+              </Button>
+            </div>
+          </Panel>
+        </div>
+      </div>
+      <Journal labels={labels} language={language} events={status?.events ?? []}
+        disabled={!connected || configured !== true || busy} addNote={addNote} />
+    </div>
+  );
+}

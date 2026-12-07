@@ -1,0 +1,120 @@
+name: Loona module CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loona-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend host (pytest + coverage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ENV_FILE: /dev/null
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: mpieniak01/Venom
+          ref: b136b2e3f6329878de1ef7eea7cf76d795c2df35
+          path: host
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: host/modules/venom-module-loona
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.14.8"
+      - name: Install module and host test dependencies
+        working-directory: host
+        run: |
+          # Pin the upstream source until its 0.1.0 wheel is released.
+          python -m pip install \
+            "loona-robot[http] @ git+https://github.com/mpieniak01/Loona-Robot.git@80ab1490130a00d13b402b327d63689c95b80a43" \
+            ./modules/venom-module-loona "httpx==0.28.1" \
+            "pydantic-settings==2.16.0" "pytest==9.0.3" "pytest-cov>=7,<8" "ruff==0.14.8"
+          python -m pip check
+      - name: Lint and test module against Venom
+        working-directory: host
+        run: |
+          ruff check modules/venom-module-loona/venom_module_loona modules/venom-module-loona/tests
+          python -m pytest -q modules/venom-module-loona/tests --cov=venom_module_loona --cov-report=term-missing
+
+  frontend:
+    name: Frontend module (unit tests, lint + browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_FEATURE_LOONA: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    defaults:
+      run:
+        working-directory: host/web-next
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: mpieniak01/Venom
+          ref: b136b2e3f6329878de1ef7eea7cf76d795c2df35
+          path: host
+          persist-credentials: false
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          path: host/modules/venom-module-loona
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.0"
+          cache: npm
+          cache-dependency-path: host/web-next/package-lock.json
+      - name: Install and link Venom frontend dependencies
+        run: |
+          npm ci
+          node scripts/prepare-optional-module-node-paths.mjs
+      - name: Run frontend module unit tests
+        run: >
+          node --import tsx --import ./tests/component-test-setup.ts --test
+          ../modules/venom-module-loona/tests/web/*.test.ts
+      - name: Lint the optional module
+        working-directory: host
+        run: web-next/node_modules/.bin/eslint --config web-next/eslint.config.mjs modules/venom-module-loona/web-next --max-warnings 0
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Verify native panel in Venom
+        run: |
+          node scripts/generate-optional-modules.mjs
+          node_modules/.bin/next dev --hostname 127.0.0.1 --port 3300 > "$RUNNER_TEMP/loona-next.log" 2>&1 &
+          next_pid=$!
+          trap 'kill "$next_pid" 2>/dev/null || true' EXIT
+          if ! curl --silent --show-error --fail --retry 30 --retry-connrefused --retry-delay 2 --max-time 90 --output /dev/null http://127.0.0.1:3300/loona; then
+            cat "$RUNNER_TEMP/loona-next.log"
+            exit 1
+          fi
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { chromium } from "playwright";
+
+          const browser = await chromium.launch();
+          try {
+            const page = await browser.newPage();
+            await page.route("**/api/loona/**", (route) =>
+              route.fulfill({ json: {}, status: 503 })
+            );
+            await page.goto("http://127.0.0.1:3300/loona");
+            await page.getByRole("heading", {
+              name: /^(Robot Loona|Loona robot|Loona-Roboter)$/,
+            }).waitFor();
+            assert.equal(await page.locator("iframe").count(), 0);
+          } finally {
+            await browser.close();
+          }
+          JS
