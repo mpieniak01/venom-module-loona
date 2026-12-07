@@ -190,6 +190,7 @@ export default function LoonaPage() {
   const pilotActive = connected && ownsSession && phase === "active" && status?.mode === 1000;
   const folded = status?.posture === 40000;
   const canAct = pilotActive && ready && !busy;
+  const canDisplay = pilotActive && !busy && !status?.busy;
   const showNumber = capabilities?.shows.find(number => number === selectedShow) ?? capabilities?.shows[0];
   const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy;
   const connectionText = loading ? labels.loading : configured === false ? labels.notConfigured :
@@ -295,14 +296,14 @@ export default function LoonaPage() {
             <Panel title={labels.displayTitle}>
               <form className={styles.note} onSubmit={event => {
                 event.preventDefault();
-                if (displayFile && validDisplayFile && pilotActive && !busy) void showFile(displayFile);
+                if (displayFile && validDisplayFile && canDisplay) void showFile(displayFile);
               }}>
                 <label className={styles.field}>
                   <span>{labels.displayFile}</span>
                   <input className={styles.fieldControl} type="file" accept=".jpg,.jpeg,.mp4"
                     disabled={busy} onChange={event => setDisplayFile(event.currentTarget.files?.[0])} />
                 </label>
-                <Button size="sm" type="submit" disabled={!validDisplayFile || !pilotActive || busy}>
+                <Button size="sm" type="submit" disabled={!validDisplayFile || !canDisplay}>
                   {displaying ? labels.displaySending : labels.displaySubmit}
                 </Button>
               </form>
