@@ -40,7 +40,7 @@ jobs:
         run: |
           # Pin the upstream source until its 0.1.0 wheel is released.
           python -m pip install \
-            "loona-robot[http] @ git+https://github.com/mpieniak01/Loona-Robot.git@1f614d7ba1c12721c31b65e916e5345492a8fefa" \
+            "loona-robot[http] @ git+https://github.com/mpieniak01/Loona-Robot.git@80ab1490130a00d13b402b327d63689c95b80a43" \
             ./modules/venom-module-loona "httpx==0.28.1" \
             "pydantic-settings==2.16.0" "pytest==9.0.3" "pytest-cov>=7,<8" "ruff==0.14.8"
           python -m pip check
