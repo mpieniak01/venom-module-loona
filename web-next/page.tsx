@@ -3,9 +3,9 @@
 import { useLanguage } from "@/lib/i18n";
 
 const labels = {
-  pl: "Otwórz Web Pilot",
-  en: "Open Web Pilot",
-  de: "Web-Pilot öffnen",
+  pl: "Pilot robota Loona",
+  en: "Loona robot pilot",
+  de: "Steuerung für den Loona-Roboter",
 };
 
 export default function LoonaPage() {
@@ -13,12 +13,11 @@ export default function LoonaPage() {
   const pilotLanguage = language === "pl" ? "pl" : "en";
 
   return (
-    <section className="card-shell p-6">
-      <h1 className="mb-4 text-2xl font-semibold">Loona</h1>
-      <a className="inline-flex rounded-lg bg-sky-700 px-4 py-2 font-medium text-white hover:bg-sky-600"
-         href={`/api/loona/pilot/?lang=${pilotLanguage}`}>
-        {labels[language]}
-      </a>
-    </section>
+    <iframe
+      title={labels[language]}
+      src={`/api/loona/pilot/?lang=${pilotLanguage}`}
+      allow="microphone; fullscreen"
+      className="block h-[calc(100dvh-8rem)] min-h-[36rem] w-full rounded-xl border border-white/10 bg-slate-950"
+    />
   );
 }

@@ -61,7 +61,7 @@ manifest:/home/ubuntu/venom/modules/venom-module-loona/module.json
 ```
 
 Wygeneruj standardową nawigację modułów Venoma i uruchom istniejący profil.
-Menu prowadzi do `/loona`, skąd otworzysz Web Pilot pod `/api/loona/pilot/`.
+Wybierz **Robot Loona** w menu. Web Pilot jest osadzony na stronie `/loona` i korzysta z widoku `/api/loona/pilot/` w tym samym serwisie Venoma.
 Trasy sterownika są pod `/api/loona/v1`. Standardowy proxy Venoma obsługuje
 obie ścieżki bez dodatkowego portu HTTP.
 
