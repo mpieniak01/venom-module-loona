@@ -171,9 +171,9 @@ export default function LoonaPage() {
   }, []);
   const labels = loonaLabels[language];
   const {
-    configured, status, capabilities, loading, busy, ownsSession, connected, error, operation,
+    configured, status, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
     readStatus, openPilot, closePilot, move, action, show, stop, addNote,
-  } = useLoona();
+  } = useLoona(labels);
   const [ready, setReady] = useState(false);
   const [selectedShow, setSelectedShow] = useState<number>();
   const phase = status?.phase;
@@ -187,6 +187,7 @@ export default function LoonaPage() {
   const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy;
   const connectionText = loading ? labels.loading : configured === false ? labels.notConfigured :
     !connected || !phase ? labels.panelUnavailable :
+    checkingSession && phase !== "idle" ? labels.checkingSession :
     phase === "active" && !ownsSession ? labels.otherSession : labels[phaseLabel[phase]];
   const connectionTone = loading ? "neutral" :
     configured === false ? "warning" : !connected ? "danger" : pilotActive ? "success" : "neutral";

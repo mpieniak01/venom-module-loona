@@ -55,7 +55,11 @@ export interface LoonaCapabilities {
 }
 
 export class LoonaHttpError extends Error {
-  constructor(message: string, public readonly status: number) {
+  constructor(
+    message: string,
+    public readonly status: number,
+    public readonly reasonCode?: string,
+  ) {
     super(message);
     this.name = "LoonaHttpError";
   }
@@ -85,10 +89,13 @@ export async function loonaRequest<T>(
   const result = response.status === 204 ? undefined : await response.json().catch(() => undefined);
   requestSignal.throwIfAborted();
   if (!response.ok) {
-    const message = typeof result?.detail === "string" ? result.detail : result?.title;
+    const detail = result?.detail;
+    const message = typeof detail === "string" ? detail : result?.title;
+    const reasonCode = typeof detail?.reason_code === "string" ? detail.reason_code : undefined;
     throw new LoonaHttpError(
       typeof message === "string" && message ? message : `Loona API: HTTP ${response.status}`,
       response.status,
+      reasonCode,
     );
   }
   if (response.status !== 204 && result === undefined) {

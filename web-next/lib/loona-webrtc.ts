@@ -113,7 +113,9 @@ export class LoonaMediaSession {
       void this.audioContext.resume().catch(() => undefined);
       const initial = await this.request<LoonaStatus>("/status");
       if (initial.media) throw new MediaFailure("inUse");
-      const operation = await this.request<LoonaOperation>("/media", "POST");
+      this.signal.throwIfAborted();
+      // Once submitted, a preview may exist on the server even after the UI closes.
+      const operation = await loonaRequest<LoonaOperation>("/media", { method: "POST" });
       const id = await this.waitForPeer(operation.id);
       if (this.signal.aborted) {
         this.notifyClose(id);
@@ -134,17 +136,32 @@ export class LoonaMediaSession {
   }
 
   private async waitForPeer(operationId: string) {
-    const until = performance.now() + 16000;
-    while (performance.now() < until) {
-      const operation = await this.request<LoonaOperation>("/operations/" + encodeURIComponent(operationId));
-      if (operation.state === "failed" || operation.state === "cancelled") {
-        throw new MediaFailure("connection");
+    const signal = AbortSignal.timeout(16000);
+    const path = "/operations/" + encodeURIComponent(operationId);
+    const opening = (operation: LoonaOperation) => operation.state === "sent" || operation.state === "confirmed";
+    try {
+      while (!signal.aborted) {
+        try {
+          const operation = await loonaRequest<LoonaOperation>(path, { signal });
+          if (opening(operation)) {
+            const status = await loonaRequest<LoonaStatus>("/status", { signal });
+            if (status.media) {
+              // The old operation must still own the negotiation after the status was sampled.
+              const current = await loonaRequest<LoonaOperation>(path, { signal });
+              if (opening(current)) return status.media.id;
+              throw new MediaFailure("connection");
+            }
+          } else if (operation.state !== "queued") {
+            throw new MediaFailure("connection");
+          }
+        } catch (error) {
+          if (error instanceof MediaFailure || (error instanceof LoonaHttpError && error.status < 500)) throw error;
+          // Retry transient failures within the same bounded cleanup window.
+        }
+        await pause(180, signal);
       }
-      if (operation.state !== "queued") {
-        const status = await this.request<LoonaStatus>("/status");
-        if (status.media) return status.media.id;
-      }
-      await pause(180, this.signal);
+    } catch (error) {
+      if (!signal.aborted) throw error;
     }
     throw new MediaFailure("timeout");
   }

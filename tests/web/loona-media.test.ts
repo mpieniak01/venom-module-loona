@@ -111,7 +111,7 @@ test("preview waits for the operator, sends the offer before ICE and discards a 
   const video = { srcObject: null } as unknown as HTMLVideoElement;
   const session = new LoonaMediaSession(video, audio, (state) => changes.push(state));
   t.after(() => session.close());
-  assert.deepEqual(calls, []);
+  assert.equal(calls.length, 0);
 
   const running = session.start();
   await until(() => changes.at(-1)?.phase === "connected" && signals.filter((message) => message.type === "ice").length === 2);
@@ -134,4 +134,49 @@ test("preview waits for the operator, sends the offer before ICE and discards a 
   assert.ok(calls.includes("DELETE /media/local-peer"));
   assert.ok(calls.includes("peer.close"));
   assert.equal(silence.isStopped(), true);
+});
+
+
+test("closing an opening preview cleans up the peer even if the POST has not returned", async (t) => {
+  const calls: string[] = [];
+  let acceptPreview!: (response: Response) => void;
+  const submitted = new Promise<Response>((resolve) => { acceptPreview = resolve; });
+  let polls = 0;
+  replaceGlobal(t, "RTCPeerConnection", class {});
+  replaceGlobal(t, "AudioContext", class {
+    async resume() {}
+    async close() {}
+  });
+  replaceGlobal(t, "fetch", async (target: string, init?: RequestInit) => {
+    const path = target.replace("/api/loona/v1", "");
+    const method = init?.method ?? "GET";
+    calls.push(method + " " + path);
+    if (path === "/status") {
+      return Response.json({ media: polls >= 2 ? { id: "cancelled-peer" } : null });
+    }
+    if (path === "/media" && method === "POST") return submitted;
+    if (path === "/operations/late-operation") {
+      assert.equal(init?.signal?.aborted, false);
+      return Response.json({ state: ++polls === 1 ? "queued" : "sent" });
+    }
+    if (path === "/media/cancelled-peer" && method === "DELETE") {
+      return new Response(null, { status: 204 });
+    }
+    assert.fail("Unexpected request: " + method + " " + path);
+  });
+
+  const audio = { muted: true, srcObject: null, pause: () => undefined } as unknown as HTMLAudioElement;
+  const video = { srcObject: null } as unknown as HTMLVideoElement;
+  const changes: LoonaMediaState[] = [];
+  const session = new LoonaMediaSession(video, audio, (state) => changes.push(state));
+  t.after(() => session.close());
+  const running = session.start();
+  await until(() => calls.includes("POST /media"));
+  session.close();
+  assert.equal(changes.at(-1)?.phase, "closed");
+  acceptPreview(Response.json({ id: "late-operation", state: "queued" }));
+  await running;
+  assert.equal(calls.filter((call) => call === "DELETE /media/cancelled-peer").length, 1);
+  assert.ok(!calls.some((call) => call.endsWith("/events")));
+  assert.equal(changes.at(-1)?.phase, "closed");
 });
