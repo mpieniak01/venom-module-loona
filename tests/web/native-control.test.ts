@@ -302,3 +302,50 @@ test("the session token survives a failed operation read and can be verified aga
   assert.ok(calls.includes("DELETE /pilot"));
   assert.equal(view.result.current.ownsSession, false);
 });
+
+test("display uploads the binary file and waits for completion before restoring the preview", async (context) => {
+  let state = idle;
+  let polls = 0;
+  let release!: () => void;
+  const accepted = new Promise<void>(resolve => { release = resolve; });
+  const image = new File(["test image"], "screen.JPG");
+  const calls = mockTransport(context, (path, method, init) => {
+    if (path === "/status") return json(state);
+    if (path === "/pilot" && method === "POST") {
+      state = { ...active, media: { id: "original", phase: "connected", frame_age_seconds: 0.1 } };
+      return json(operation("owner", "confirmed"), 202);
+    }
+    if (path === "/blockly/display") {
+      assert.equal(init?.body, image);
+      assert.equal(new Headers(init?.headers).get("Content-Type"), "image/jpeg");
+      state = { ...state, mode: 3000, busy: true };
+      return json(operation("display", "confirmed"), 202);
+    }
+    if (path === "/operations/display") {
+      ++polls;
+      return accepted.then(() => {
+        state = active;
+        return json(operation("display", "completed"));
+      });
+    }
+  });
+  const view = renderHook(useLoona);
+  await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
+  await act(async () => assert.equal(await view.result.current.showFile(image), false));
+  await act(() => view.result.current.openPilot());
+  await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
+  let display!: Promise<boolean>;
+  act(() => { display = view.result.current.showFile(image); });
+  await waitFor(() => assert.equal(view.result.current.operation?.state, "confirmed"));
+  assert.equal(view.result.current.displaying, true);
+  assert.equal(view.result.current.resumePreview, 0);
+  await act(async () => {
+    release();
+    assert.equal(await display, true);
+  });
+  assert.equal(polls, 1);
+  assert.equal(view.result.current.status?.mode, 1000);
+  assert.equal(view.result.current.resumePreview, 1);
+  assert.equal(view.result.current.displaying, false);
+  assert.equal(calls.filter(call => call === "POST /blockly/display").length, 1);
+});

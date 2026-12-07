@@ -8,6 +8,7 @@ import { useLanguage } from "@/lib/i18n";
 import { ControlSlider } from "./components/control-slider";
 import { LoonaMedia } from "./components/loona-media";
 import type { LoonaPoseAxis, LoonaStatus } from "./lib/loona-api";
+import { displayUpload } from "./lib/loona-api";
 import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
 import { useLoona } from "./lib/use-loona";
 import styles from "./loona.module.css";
@@ -175,10 +176,13 @@ export default function LoonaPage() {
   const labels = loonaLabels[language];
   const {
     configured, status, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
-    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, stop, addNote,
+    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, showFile, stop, addNote,
+    displaying, resumePreview,
   } = useLoona(labels);
   const [ready, setReady] = useState(false);
   const [selectedShow, setSelectedShow] = useState<number>();
+  const [displayFile, setDisplayFile] = useState<File>();
+  const validDisplayFile = displayFile ? displayUpload(displayFile) !== null : false;
   const phase = status?.phase;
   const canOpen = connected && configured === true && phase === "idle" && !busy;
   const canClose = connected && ownsSession && phase !== "idle" && phase !== "reading";
@@ -241,7 +245,7 @@ export default function LoonaPage() {
 
       <div className={styles.grid}>
         <div className={styles.stack}>
-          <section className={styles.panel}><LoonaMedia active={pilotActive} language={language} /></section>
+          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} resumePreview={resumePreview} language={language} /></section>
           <Telemetry status={status} language={language} labels={labels} />
         </div>
         <div className={styles.stack}>
@@ -284,6 +288,25 @@ export default function LoonaPage() {
                     submit={setBrightness} />
                 )}
               </div>
+            </Panel>
+          )}
+
+          {capabilities?.blockly_display && (
+            <Panel title={labels.displayTitle}>
+              <form className={styles.note} onSubmit={event => {
+                event.preventDefault();
+                if (displayFile && validDisplayFile && pilotActive && !busy) void showFile(displayFile);
+              }}>
+                <label className={styles.field}>
+                  <span>{labels.displayFile}</span>
+                  <input className={styles.fieldControl} type="file" accept=".jpg,.jpeg,.mp4"
+                    disabled={busy} onChange={event => setDisplayFile(event.currentTarget.files?.[0])} />
+                </label>
+                <Button size="sm" type="submit" disabled={!validDisplayFile || !pilotActive || busy}>
+                  {displaying ? labels.displaySending : labels.displaySubmit}
+                </Button>
+              </form>
+              {displayFile && !validDisplayFile && <p className={styles.error} role="alert">{labels.displayInvalid}</p>}
             </Panel>
           )}
 

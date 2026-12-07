@@ -1,7 +1,7 @@
 "use client";
 
 import { Camera, Headphones, Mic, VideoOff } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -89,17 +89,20 @@ const disconnected: LoonaMediaState = {
   talking: false,
 };
 
-export function LoonaMedia({ active, language }: { active: boolean; language: keyof typeof labels }) {
+export function LoonaMedia({ active, displaying, resumePreview, language }: {
+  active: boolean;
+  displaying: boolean;
+  resumePreview: number;
+  language: keyof typeof labels;
+}) {
   const t = labels[language];
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const session = useRef<LoonaMediaSession | null>(null);
+  const hadPreview = useRef(false);
+  const resumed = useRef(resumePreview);
   const [state, setState] = useState<LoonaMediaState>(disconnected);
   const open = state.phase !== "closed";
-
-  useEffect(() => {
-    if (!active) session.current?.close();
-  }, [active]);
 
   useEffect(() => {
     function releaseMicrophone() {
@@ -128,12 +131,8 @@ export function LoonaMedia({ active, language }: { active: boolean; language: ke
     };
   }, []);
 
-  function togglePreview() {
-    if (session.current) {
-      session.current.close();
-      return;
-    }
-    if (!active || !video.current || !audio.current) return;
+  const startPreview = useCallback(() => {
+    if (session.current || !video.current || !audio.current) return;
     const next = new LoonaMediaSession(video.current, audio.current, (value) => {
       if (session.current !== next) return;
       if (value.phase === "closed") session.current = null;
@@ -142,6 +141,32 @@ export function LoonaMedia({ active, language }: { active: boolean; language: ke
     session.current = next;
     setState({ ...disconnected, phase: "opening" });
     void next.start();
+  }, []);
+
+  useEffect(() => {
+    if (displaying) {
+      hadPreview.current ||= Boolean(session.current);
+      return;
+    }
+    const reopen = hadPreview.current && resumePreview !== resumed.current;
+    hadPreview.current = false;
+    resumed.current = resumePreview;
+    if (!active) {
+      session.current?.close();
+      return;
+    }
+    if (reopen) {
+      const timer = setTimeout(() => {
+        session.current?.close(undefined, false);
+        startPreview();
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [active, displaying, resumePreview, startPreview]);
+
+  function togglePreview() {
+    if (session.current) session.current.close();
+    else if (active) startPreview();
   }
 
   const stateText = state.phase === "closed" ? t.off
@@ -170,14 +195,14 @@ export function LoonaMedia({ active, language }: { active: boolean; language: ke
       </div>
       <audio ref={audio} muted />
       <div className={styles.controls}>
-        <Button size="sm" variant={open ? "secondary" : "primary"} onClick={togglePreview} disabled={!active && !open}>
+        <Button size="sm" variant={open ? "secondary" : "primary"} onClick={togglePreview} disabled={displaying || (!active && !open)}>
           {open ? <VideoOff size={16} aria-hidden="true" /> : <Camera size={16} aria-hidden="true" />}
           {open ? t.stop : t.start}
         </Button>
         <Button
           size="sm"
           variant={state.listening ? "primary" : "secondary"}
-          disabled={!state.hasAudio}
+          disabled={displaying || !state.hasAudio}
           aria-pressed={state.listening}
           onClick={() => void session.current?.toggleListening()}
         >
@@ -187,7 +212,7 @@ export function LoonaMedia({ active, language }: { active: boolean; language: ke
           size="sm"
           variant={state.talking ? "primary" : "secondary"}
           className={styles.pushToTalk}
-          disabled={state.phase !== "connected"}
+          disabled={displaying || state.phase !== "connected"}
           aria-pressed={state.talking}
           onPointerDown={(event) => {
             if (!event.isPrimary || event.button !== 0) return;
