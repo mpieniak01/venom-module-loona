@@ -76,3 +76,17 @@ Ta wersja udostępnia ręczną obsługę i pasywną obserwację. Sterowanie z ro
 pozostaje etapem po uzgodnieniu własności sesji i reakcji na utratę połączenia.
 Tryb samodzielny Loona-Robot wyłącz przed podłączeniem modułu do fizycznego
 urządzenia.
+
+## Lokalna próba JPG i MP4
+
+W profilu testowym ustaw `PYTHONPATH` backendu tak, aby jako pierwszą pozycję
+wskazywał checkout Loona-Robot z gałęzi `local/loona-blockly`. Panel pokazuje
+pole wyboru pliku, gdy wspólny sterownik zgłosi `blockly_display` w
+`GET /api/loona/v1/capabilities`. Przy aktywnym pilocie wybierz plik JPG lub
+krótki MP4 do 8 MiB. Panel pokazuje wynik operacji. Po powrocie do aktywnego trybu pilota
+ponownie otwiera wcześniej używany podgląd, jeżeli panel nadal jest właścicielem
+sesji i w stanie robota nie ma aktywnego podglądu.
+
+Próba na fizycznej Loonie wymaga, aby robot mógł pobrać tymczasowy ZIP z adresu
+LAN backendu. W WSL z siecią NAT sprawdź tę trasę osobno od dostępu panelu
+do API.

@@ -52,6 +52,7 @@ export interface LoonaStatus {
 }
 
 export interface LoonaCapabilities {
+  blockly_display?: boolean;
   movements: LoonaDirection[];
   actions: { id: Exclude<LoonaAction, "stand">; label: string }[];
   pose?: Record<LoonaPoseAxis, LoonaRange & { home: number }>;
@@ -71,7 +72,17 @@ export class LoonaHttpError extends Error {
   }
 }
 
+const DISPLAY_FILE_LIMIT = 8 * 1024 * 1024;
+
+export function displayUpload(file: File) {
+  const name = file.name.toLowerCase();
+  if (file.size === 0 || file.size > DISPLAY_FILE_LIMIT) return null;
+  const contentType = /\.jpe?g$/.test(name) ? "image/jpeg" : name.endsWith(".mp4") ? "video/mp4" : null;
+  return contentType ? { file, contentType } : null;
+}
+
 interface LoonaRequestOptions {
+  upload?: NonNullable<ReturnType<typeof displayUpload>>;
   method?: string;
   body?: unknown;
   signal?: AbortSignal;
@@ -79,17 +90,17 @@ interface LoonaRequestOptions {
 
 export async function loonaRequest<T>(
   path: string,
-  { method = "GET", body, signal }: LoonaRequestOptions = {},
+  { method = "GET", body, signal, upload }: LoonaRequestOptions = {},
 ): Promise<T> {
-  const timeout = AbortSignal.timeout(4500);
+  const timeout = AbortSignal.timeout(upload ? 15_000 : 4_500);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const response = await fetch(LOONA_API_PREFIX + path, {
     method,
     cache: "no-store",
     credentials: "same-origin",
     signal: requestSignal,
-    ...(body === undefined
-      ? {}
+    ...(upload ? { headers: { "Content-Type": upload.contentType }, body: upload.file }
+      : body === undefined ? {}
       : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   const result = response.status === 204 ? undefined : await response.json().catch(() => undefined);

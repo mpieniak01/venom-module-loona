@@ -302,3 +302,78 @@ test("the session token survives a failed operation read and can be verified aga
   assert.ok(calls.includes("DELETE /pilot"));
   assert.equal(view.result.current.ownsSession, false);
 });
+
+for (const scenario of ["restore", "existing", "status-retry", "stop-during-retry"] as const) {
+  test("display upload and preview recovery: " + scenario, async (context) => {
+    let state = idle;
+    let polls = 0;
+    let restoring = false;
+    let statusUnavailable = scenario === "status-retry" || scenario === "stop-during-retry";
+    let release!: () => void;
+    const accepted = new Promise<void>(resolve => { release = resolve; });
+    const image = new File(["test image"], "screen.JPG");
+    const calls = mockTransport(context, (path, method, init) => {
+      if (path === "/status") {
+        if (restoring && statusUnavailable) return json({}, 503);
+        return json(state);
+      }
+      if (path === "/stop") return json(operation("stop", "completed"), 202);
+      if (path === "/pilot" && method === "POST") {
+        state = { ...active, media: { id: "original", phase: "connected", frame_age_seconds: 0.1 } };
+        return json(operation("owner", "confirmed"), 202);
+      }
+      if (path === "/blockly/display") {
+        assert.equal(init?.body, image);
+        assert.equal(new Headers(init?.headers).get("Content-Type"), "image/jpeg");
+        state = { ...state, mode: 3000, busy: true };
+        return json(operation("display", "confirmed"), 202);
+      }
+      if (path === "/operations/display") {
+        ++polls;
+        return accepted.then(() => {
+          restoring = true;
+          state = scenario === "existing"
+            ? { ...active, media: { id: "original", phase: "connected", frame_age_seconds: 0.1 } }
+            : active;
+          return json(operation("display", "completed"));
+        });
+      }
+    });
+    const view = renderHook(useLoona);
+    await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
+    await act(async () => assert.equal(await view.result.current.showFile(image), false));
+    await act(() => view.result.current.openPilot());
+    await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
+    let display!: Promise<boolean>;
+    act(() => { display = view.result.current.showFile(image); });
+    await waitFor(() => assert.equal(view.result.current.operation?.state, "confirmed"));
+    assert.equal(view.result.current.displaying, true);
+    assert.equal(view.result.current.resumePreview, 0);
+    await act(async () => {
+      release();
+      assert.equal(await display, true);
+    });
+    assert.equal(polls, 1);
+    assert.equal(view.result.current.displaying, false);
+    if (statusUnavailable) {
+      assert.equal(view.result.current.previewRecoveryPending, true);
+      assert.equal(view.result.current.resumePreview, 0);
+      if (scenario === "stop-during-retry") {
+        await act(() => view.result.current.stop());
+        assert.equal(view.result.current.previewRecoveryPending, false);
+      } else {
+        await waitFor(() => assert.equal(view.result.current.ownsSession, false), { timeout: 2_500 });
+      }
+      statusUnavailable = false;
+      await waitFor(() => {
+        assert.equal(view.result.current.connected, true);
+        assert.equal(view.result.current.ownsSession, true);
+        assert.equal(view.result.current.previewRecoveryPending, false);
+        assert.equal(view.result.current.status?.mode, 1000);
+      }, { timeout: 2_500 });
+    }
+    assert.equal(view.result.current.status?.mode, 1000);
+    assert.equal(view.result.current.resumePreview, scenario === "restore" || scenario === "status-retry" ? 1 : 0);
+    assert.equal(calls.filter(call => call === "POST /blockly/display").length, 1);
+  });
+}

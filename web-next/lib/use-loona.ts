@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   LoonaHttpError,
+  displayUpload,
   loonaRequest,
   type LoonaAction,
   type LoonaCapabilities,
@@ -16,6 +17,7 @@ const HEARTBEAT_INTERVAL = 5_000;
 const OWNERSHIP_TTL = 2 * HEARTBEAT_INTERVAL;
 const OPERATION_TIMEOUT = 15_000;
 const SHOW_TIMEOUT = 120_000;
+const DISPLAY_TIMEOUT = 55_000;
 const PILOT_MODE = 1000;
 
 type OwnedSession = { id: string; kind: "pilot" | "show" };
@@ -23,6 +25,7 @@ type Command = {
   path: string;
   body?: unknown;
   session?: OwnedSession["kind"];
+  upload?: NonNullable<ReturnType<typeof displayUpload>>;
 };
 type PendingCommand = {
   abortObservation: AbortController;
@@ -66,7 +69,7 @@ async function observeOperation(
   initial: LoonaOperation,
   signal: AbortSignal,
   onUpdate: (operation: LoonaOperation) => void,
-  watchShow = false,
+  completion: "acceptance" | "show" | "display" = "acceptance",
 ) {
   const started = Date.now();
   let current = initial;
@@ -76,16 +79,16 @@ async function observeOperation(
     if (current.state === "failed" || current.state === "cancelled") {
       throw new Error(current.detail ?? "Polecenie Loony nie powiodło się.");
     }
-    if (current.state === "completed" || (current.state === "confirmed" && !watchShow)) {
+    if (current.state === "completed" || (current.state === "confirmed" && completion === "acceptance")) {
       return;
     }
     const elapsed = Date.now() - started;
-    if (current.state === "confirmed") {
+    if (completion === "show" && current.state === "confirmed") {
       if (elapsed >= SHOW_TIMEOUT) return;
-    } else if (elapsed >= OPERATION_TIMEOUT) {
+    } else if (elapsed >= (completion === "display" ? DISPLAY_TIMEOUT : OPERATION_TIMEOUT)) {
       throw new Error("Loona nie potwierdziła operacji na czas.");
     }
-    await delay(watchShow && current.state === "confirmed" ? 800 : 300, signal);
+    await delay(current.state === "confirmed" ? 800 : 300, signal);
     current = await loonaRequest<LoonaOperation>(
       "/operations/" + encodeURIComponent(initial.id),
       { signal },
@@ -104,6 +107,9 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   const [pollError, setPollError] = useState<unknown>(null);
   const [commandError, setCommandError] = useState<unknown>(null);
   const [operation, setOperation] = useState<LoonaOperation | null>(null);
+  const [displaying, setDisplaying] = useState(false);
+  const [resumePreview, setResumePreview] = useState(0);
+  const [previewRecoveryPending, setPreviewRecoveryPending] = useState(false);
 
   const runtime = useRef<AbortController | null>(null);
   const configRef = useRef<boolean | null>(null);
@@ -114,6 +120,12 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   const nextHeartbeat = useRef(0);
   const command = useRef<PendingCommand | null>(null);
   const stopping = useRef<AbortController | null>(null);
+  const previewOwner = useRef<OwnedSession | null>(null);
+
+  const clearPreviewRecovery = useCallback(() => {
+    previewOwner.current = null;
+    setPreviewRecoveryPending(false);
+  }, []);
 
   const setVerified = useCallback((verified: boolean) => {
     verifiedOwner.current = verified ? owner.current : null;
@@ -127,9 +139,18 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
 
   const setOwner = useCallback((session: OwnedSession | null) => {
     owner.current = session;
+    clearPreviewRecovery();
     nextHeartbeat.current = 0;
     setVerified(false);
-  }, [setVerified]);
+  }, [clearPreviewRecovery, setVerified]);
+
+  const restorePreview = useCallback((state: LoonaStatus | null) => {
+    const session = previewOwner.current;
+    if (!session || owner.current !== session || stopping.current || !isVerified(session) ||
+        state?.phase !== "active" || state.mode !== PILOT_MODE || state.busy) return;
+    if (!state.media) setResumePreview(value => value + 1);
+    clearPreviewRecovery();
+  }, [clearPreviewRecovery, isVerified]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -184,6 +205,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
             }
           }
         }
+        if (!signal.aborted && owner.current === currentOwner) restorePreview(state);
       } catch (error) {
         if (signal.aborted) return;
         statusRef.current = null;
@@ -211,13 +233,14 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
       verifiedOwner.current = null;
       clearTimeout(timer);
     };
-  }, [isVerified, setOwner, setVerified]);
+  }, [isVerified, restorePreview, setOwner, setVerified]);
 
   const run = useCallback(async (spec: Command): Promise<boolean> => {
     const life = runtime.current;
     if (!life || life.signal.aborted || !configRef.current || command.current || stopping.current) {
       return false;
     }
+    const displayOwner = spec.upload ? owner.current : null;
     const abortObservation = new AbortController();
     const signal = AbortSignal.any([life.signal, abortObservation.signal]);
     const entry = {
@@ -225,12 +248,15 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
       submission: loonaRequest<LoonaOperation>(spec.path, {
         method: "POST",
         body: spec.body,
+        upload: spec.upload,
         signal: life.signal,
       }),
     };
     command.current = entry;
     setBusy(true);
     setCommandError(null);
+    if (spec.upload) setDisplaying(true);
+    let displayFinished = false;
     let acquired: OwnedSession | null = null;
     try {
       const initial = await entry.submission;
@@ -244,12 +270,15 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
       signal.throwIfAborted();
       await observeOperation(initial, signal, (update) => {
         setOperation(update);
+        if (spec.upload && ["completed", "failed", "cancelled"].includes(update.state)) {
+          displayFinished = true;
+        }
         if (acquired && owner.current === acquired &&
             (update.state === "failed" || update.state === "cancelled" ||
              (acquired.kind === "show" && update.state === "completed"))) {
           setOwner(null);
         }
-      }, spec.session === "show");
+      }, spec.upload ? "display" : spec.session === "show" ? "show" : "acceptance");
       return true;
     } catch (error) {
       if (!signal.aborted) {
@@ -258,12 +287,27 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
       }
       return false;
     } finally {
+      if (displayFinished && displayOwner && !signal.aborted && owner.current === displayOwner) {
+        previewOwner.current = displayOwner;
+        setPreviewRecoveryPending(true);
+        try {
+          const state = await loonaRequest<LoonaStatus>("/status", { signal });
+          if (!signal.aborted && owner.current === displayOwner) {
+            statusRef.current = state;
+            setStatus(state);
+            restorePreview(state);
+          }
+        } catch (error) {
+          if (!signal.aborted) setPollError(error);
+        }
+      }
+      if (spec.upload && !life.signal.aborted) setDisplaying(false);
       if (command.current === entry) {
         command.current = null;
         if (!life.signal.aborted && !stopping.current) setBusy(false);
       }
     }
-  }, [setOwner, setVerified]);
+  }, [restorePreview, setOwner, setVerified]);
 
   const interrupt = useCallback(async (endSession: boolean): Promise<void> => {
     const life = runtime.current;
@@ -271,6 +315,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     const previousOwner = owner.current;
     if (endSession && (!isVerified(previousOwner) || !statusRef.current || statusRef.current.phase === "idle")) return;
     stopping.current = life;
+    clearPreviewRecovery();
     setBusy(true);
     setCommandError(null);
     const prior = command.current;
@@ -296,7 +341,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
         if (!life.signal.aborted) setBusy(false);
       }
     }
-  }, [isVerified, setOwner]);
+  }, [clearPreviewRecovery, isVerified, setOwner]);
 
   const canDrive = useCallback(() =>
     owner.current?.kind === "pilot" && isVerified(owner.current) &&
@@ -346,6 +391,12 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     return false;
   }, [canDrive, run]);
 
+  const showFile = useCallback((file: File) => {
+    const upload = displayUpload(file);
+    if (!upload || !canDrive()) return Promise.resolve(false);
+    return run({ path: "/blockly/display", upload });
+  }, [canDrive, run]);
+
   const show = useCallback(async (number: number, operatorReady: boolean) => {
     if (operatorReady && statusRef.current?.phase === "idle") {
       await run({ path: "/shows", body: { number, operator_ready: true }, session: "show" });
@@ -359,9 +410,9 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
 
   const error = commandError ?? pollError;
   return {
-    configured, status, capabilities, connected, loading, busy,
+    configured, status, capabilities, connected, loading, busy, displaying, previewRecoveryPending, resumePreview,
     ownsSession: sessionState === "verified", checkingSession: sessionState === "checking",
     error: error == null ? null : errorMessage(error, labels), operation,
-    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, stop, addNote,
+    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, showFile, stop, addNote,
   };
 }
