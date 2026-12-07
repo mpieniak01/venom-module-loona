@@ -79,7 +79,7 @@ jobs:
       - name: Install and link Venom frontend dependencies
         run: |
           npm ci
-          ln -s ../../web-next/node_modules ../modules/venom-module-loona/node_modules
+          node scripts/prepare-optional-module-node-paths.mjs
       - name: Run frontend module unit tests
         run: >
           node --import tsx --import ./tests/component-test-setup.ts --test
