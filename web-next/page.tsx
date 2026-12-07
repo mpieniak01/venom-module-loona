@@ -5,8 +5,9 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Download, RefreshCw, Sq
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/lib/i18n";
+import { ControlSlider } from "./components/control-slider";
 import { LoonaMedia } from "./components/loona-media";
-import type { LoonaPoseAxis, LoonaRange, LoonaStatus } from "./lib/loona-api";
+import type { LoonaPoseAxis, LoonaStatus } from "./lib/loona-api";
 import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
 import { useLoona } from "./lib/use-loona";
 import styles from "./loona.module.css";
@@ -44,34 +45,6 @@ function Panel({ title, children, action }: { title: string; children: ReactNode
 function timeLabel(value: string, language: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleTimeString(language);
-}
-
-function ControlSlider({ label, limits, confirmed, disabled, submit }: {
-  label: string;
-  limits: LoonaRange;
-  confirmed: number;
-  disabled: boolean;
-  submit: (value: number) => Promise<boolean>;
-}) {
-  const [value, setValue] = useState(confirmed);
-
-  async function apply() {
-    if (!disabled && value !== confirmed && !await submit(value)) setValue(confirmed);
-  }
-
-  return (
-    <label className={styles.range}>
-      <span>{label}</span>
-      <output>{value}</output>
-      <input type="range" min={limits.min} max={limits.max} value={value}
-        disabled={disabled}
-        onChange={event => setValue(event.target.valueAsNumber)}
-        onPointerUp={() => void apply()}
-        onKeyUp={event => {
-          if (/^(Arrow|Home|End|Page)/.test(event.key)) void apply();
-        }} />
-    </label>
-  );
 }
 
 function Telemetry({ status, language, labels }: {
@@ -301,14 +274,13 @@ export default function LoonaPage() {
                   const limits = capabilities.pose?.[axis];
                   if (!limits) return null;
                   const value = status?.pose?.[axis] ?? limits.home;
-                  return <ControlSlider key={`${axis}-${value}`} label={labels[axis]} limits={limits}
-                    confirmed={value} disabled={!canAct || folded}
+                  return <ControlSlider key={axis} label={labels[axis]} limits={limits}
+                    confirmed={value} disabled={!pilotActive || !ready || folded} busy={busy} className={styles.range}
                     submit={position => setPose(axis, position, ready)} />;
                 })}
                 {capabilities.brightness && status?.readings?.brightness != null && (
-                  <ControlSlider key={`brightness-${status.readings.brightness}`}
-                    label={labels.brightness} limits={capabilities.brightness}
-                    confirmed={status.readings.brightness} disabled={!pilotActive || busy}
+                  <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
+                    confirmed={status.readings.brightness} disabled={!pilotActive} busy={busy} className={styles.range}
                     submit={setBrightness} />
                 )}
               </div>

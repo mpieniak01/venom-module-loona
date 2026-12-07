@@ -223,6 +223,7 @@
 .poseControls { display: grid; gap: 10px; }
 .range { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
 .range input { grid-column: 1 / -1; width: 100%; }
+.range input[aria-disabled="true"] { opacity: .6; }
 .range output { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 1050px) {
