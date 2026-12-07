@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/lib/i18n";
 import { LoonaMedia } from "./components/loona-media";
-import type { LoonaStatus } from "./lib/loona-api";
+import type { LoonaPoseAxis, LoonaRange, LoonaStatus } from "./lib/loona-api";
 import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
 import { useLoona } from "./lib/use-loona";
 import styles from "./loona.module.css";
@@ -17,6 +17,8 @@ const directions = [
   ["backward", ArrowDown, styles.backward],
   ["right", ArrowRight, styles.right],
 ] as const;
+
+const poseAxes = ["head", "left-ear", "right-ear"] as const satisfies readonly LoonaPoseAxis[];
 
 const phaseLabel = {
   idle: "idle",
@@ -42,6 +44,34 @@ function Panel({ title, children, action }: { title: string; children: ReactNode
 function timeLabel(value: string, language: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : date.toLocaleTimeString(language);
+}
+
+function ControlSlider({ label, limits, confirmed, disabled, submit }: {
+  label: string;
+  limits: LoonaRange;
+  confirmed: number;
+  disabled: boolean;
+  submit: (value: number) => Promise<boolean>;
+}) {
+  const [value, setValue] = useState(confirmed);
+
+  async function apply() {
+    if (!disabled && value !== confirmed && !await submit(value)) setValue(confirmed);
+  }
+
+  return (
+    <label className={styles.range}>
+      <span>{label}</span>
+      <output>{value}</output>
+      <input type="range" min={limits.min} max={limits.max} value={value}
+        disabled={disabled}
+        onChange={event => setValue(event.target.valueAsNumber)}
+        onPointerUp={() => void apply()}
+        onKeyUp={event => {
+          if (/^(Arrow|Home|End|Page)/.test(event.key)) void apply();
+        }} />
+    </label>
+  );
 }
 
 function Telemetry({ status, language, labels }: {
@@ -172,7 +202,7 @@ export default function LoonaPage() {
   const labels = loonaLabels[language];
   const {
     configured, status, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
-    readStatus, openPilot, closePilot, move, action, show, stop, addNote,
+    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, stop, addNote,
   } = useLoona(labels);
   const [ready, setReady] = useState(false);
   const [selectedShow, setSelectedShow] = useState<number>();
@@ -264,6 +294,27 @@ export default function LoonaPage() {
             </div>
           </Panel>
 
+          {(capabilities?.pose || capabilities?.brightness) && (
+            <Panel title={labels.poseControls}>
+              <div className={styles.poseControls}>
+                {poseAxes.map(axis => {
+                  const limits = capabilities.pose?.[axis];
+                  if (!limits) return null;
+                  const value = status?.pose?.[axis] ?? limits.home;
+                  return <ControlSlider key={`${axis}-${value}`} label={labels[axis]} limits={limits}
+                    confirmed={value} disabled={!canAct || folded}
+                    submit={position => setPose(axis, position, ready)} />;
+                })}
+                {capabilities.brightness && status?.readings?.brightness != null && (
+                  <ControlSlider key={`brightness-${status.readings.brightness}`}
+                    label={labels.brightness} limits={capabilities.brightness}
+                    confirmed={status.readings.brightness} disabled={!pilotActive || busy}
+                    submit={setBrightness} />
+                )}
+              </div>
+            </Panel>
+          )}
+
           <Panel title={labels.actions}>
             <div className={styles.actions}>
               {folded && pilotActive && (
@@ -285,8 +336,8 @@ export default function LoonaPage() {
                   {capabilities?.shows.map(number => <option key={number} value={number}>{number}</option>)}
                 </select>
               </label>
-              <Button size="sm" variant="secondary" disabled={!canOpen || !ready || showNumber === undefined}
-                onClick={() => { if (showNumber !== undefined) void show(showNumber, ready); }}>
+              <Button size="sm" variant="secondary" disabled={!canOpen || showNumber === undefined}
+                onClick={() => { if (showNumber !== undefined && window.confirm(labels.showConfirm)) void show(showNumber, true); }}>
                 {labels.show}
               </Button>
             </div>

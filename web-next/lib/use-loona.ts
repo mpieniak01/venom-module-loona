@@ -7,6 +7,7 @@ import {
   type LoonaCapabilities,
   type LoonaDirection,
   type LoonaOperation,
+  type LoonaPoseAxis,
   type LoonaStatus,
 } from "./loona-api";
 import { loonaLabels, type LoonaLabels } from "./loona-labels";
@@ -333,6 +334,18 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     }
   }, [canDrive, run]);
 
+  const setPose = useCallback(async (axis: LoonaPoseAxis, position: number, operatorReady: boolean) => {
+    if (operatorReady && canDrive() && statusRef.current?.posture !== 40000) {
+      return run({ path: "/pose", body: { axis, position, operator_ready: true } });
+    }
+    return false;
+  }, [canDrive, run]);
+
+  const setBrightness = useCallback(async (level: number) => {
+    if (canDrive()) return run({ path: "/brightness", body: { level } });
+    return false;
+  }, [canDrive, run]);
+
   const show = useCallback(async (number: number, operatorReady: boolean) => {
     if (operatorReady && statusRef.current?.phase === "idle") {
       await run({ path: "/shows", body: { number, operator_ready: true }, session: "show" });
@@ -349,6 +362,6 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     configured, status, capabilities, connected, loading, busy,
     ownsSession: sessionState === "verified", checkingSession: sessionState === "checking",
     error: error == null ? null : errorMessage(error, labels), operation,
-    readStatus, openPilot, closePilot, move, action, show, stop, addNote,
+    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, stop, addNote,
   };
 }

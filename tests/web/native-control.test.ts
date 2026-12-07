@@ -79,6 +79,35 @@ test("initial observation stays passive and drops a cached status when the conne
   view.unmount();
 });
 
+test("pose and brightness use the owned pilot session", async (context) => {
+  let state = idle;
+  const settings: [string, unknown][] = [];
+  mockTransport(context, (path, method, init) => {
+    if (path === "/status") return json(state);
+    if (path === "/pilot" && method === "POST") {
+      state = active;
+      return json(operation("open", "confirmed"), 202);
+    }
+    if (path === "/pose" || path === "/brightness") {
+      settings.push([path, JSON.parse(String(init?.body))]);
+      return json(operation(path, path === "/pose" ? "completed" : "confirmed"), 202);
+    }
+  });
+  const view = renderHook(useLoona);
+  await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
+  await act(async () => assert.equal(await view.result.current.setBrightness(46), false));
+  await act(() => view.result.current.openPilot());
+  await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
+  await act(async () => assert.equal(await view.result.current.setPose("head", 700, false), false));
+  await act(async () => assert.equal(await view.result.current.setPose("right-ear", 1800, true), true));
+  await act(async () => assert.equal(await view.result.current.setBrightness(46), true));
+  assert.deepEqual(settings, [
+    ["/pose", { axis: "right-ear", position: 1800, operator_ready: true }],
+    ["/brightness", { level: 46 }],
+  ]);
+  view.unmount();
+});
+
 test("STOP supersedes a pending command and follows its HTTP submission", async (context) => {
   let state = idle;
   let acceptMove!: (response: Response) => void;
