@@ -38,9 +38,9 @@ jobs:
       - name: Install module and host test dependencies
         working-directory: host
         run: |
-          # Pin the upstream source until its 0.1.0 wheel is released.
+          # Pin the upstream source to match the 0.1.1 driver API.
           python -m pip install \
-            "loona-robot[http] @ git+https://github.com/mpieniak01/Loona-Robot.git@80ab1490130a00d13b402b327d63689c95b80a43" \
+            "loona-robot[http] @ git+https://github.com/mpieniak01/Loona-Robot.git@745c537ed577a3162f96b33b5992ff40cdee5013" \
             ./modules/venom-module-loona "httpx==0.28.1" \
             "pydantic-settings==2.16.0" "pytest==9.0.3" "pytest-cov>=7,<8" "ruff==0.14.8"
           python -m pip check

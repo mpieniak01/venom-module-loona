@@ -1,7 +1,9 @@
 export const LOONA_API_PREFIX = "/api/loona/v1";
 
 export type LoonaDirection = "forward" | "backward" | "left" | "right";
-export type LoonaAction = "stand" | "make-a-face" | "shy";
+export type LoonaAction = "stand" | "make-a-face" | "shy" | "raise-head" | "lower-head";
+export type LoonaPoseAxis = "head" | "left-ear" | "right-ear";
+export type LoonaRange = { min: number; max: number };
 export type LoonaPhase = "idle" | "reading" | "connecting" | "active" | "dance-starting" | "dancing";
 export type LoonaOperationState = "queued" | "sent" | "confirmed" | "completed" | "cancelled" | "failed";
 
@@ -18,6 +20,7 @@ export interface LoonaReadings {
   battery: number | null;
   firmware: string | null;
   volume: number | null;
+  brightness?: number | null;
   mode: number | null;
   posture: number | null;
   time: string;
@@ -45,11 +48,14 @@ export interface LoonaStatus {
   media: LoonaMediaStatus | null;
   events: LoonaEvent[];
   drive_state: "unknown" | "moving" | "stop_sent";
+  pose?: Record<LoonaPoseAxis, number> | null;
 }
 
 export interface LoonaCapabilities {
   movements: LoonaDirection[];
   actions: { id: Exclude<LoonaAction, "stand">; label: string }[];
+  pose?: Record<LoonaPoseAxis, LoonaRange & { home: number }>;
+  brightness?: LoonaRange;
   shows: number[];
   media: { video: boolean; listen: boolean; talk: boolean };
 }

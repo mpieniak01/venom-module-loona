@@ -15,14 +15,14 @@ cd /home/ubuntu/venom/modules/venom-module-loona
 ln -sT ../../web-next/node_modules node_modules
 ```
 W środowisku Venoma zainstaluj sprawdzone paczki obu repozytoriów. Moduł
-wymaga `loona-robot[http]==0.1.0`. Przykład instalacji przygotowanych wheelów
+wymaga `loona-robot[http]==0.1.1`. Przykład instalacji przygotowanych wheelów
 z lokalnego katalogu:
 
 ```bash
 VENOM=/home/ubuntu/venom
 WHEELS=/ścieżka/do/wheeli
 "$VENOM/.venv/bin/python" -m pip install --no-index --find-links "$WHEELS" \
-  "$WHEELS/venom_module_loona-0.2.0-py3-none-any.whl"
+  "$WHEELS/venom_module_loona-0.2.1-py3-none-any.whl"
 ```
 
 Umieść w tym katalogu wheel `loona-robot` oraz ewentualne zależności, których
@@ -61,7 +61,7 @@ manifest:/home/ubuntu/venom/modules/venom-module-loona/module.json
 ```
 
 Wygeneruj standardową nawigację modułów Venoma i uruchom istniejący profil.
-Wybierz **Robot Loona** w menu. Widok `/loona` zawiera kontrolki sesji, ruchu i pokazów, telemetrię, dziennik oraz podgląd i audio WebRTC. Używa motywu oraz języka Venoma.
+Wybierz **Robot Loona** w menu. Widok `/loona` zawiera kontrolki sesji, jazdy, głowy, osobnych uszu, jasności ekranu i pokazów, telemetrię, dziennik oraz podgląd i audio WebRTC. Jako pozycję wyjściową głowa przyjmuje `400`, a oba uszy `1200`. Najniższa sprawdzona jasność to `10`. Używa motywu oraz języka Venoma.
 Trasy sterownika są pod `/api/loona/v1`. Standardowe wejście HTTP Venoma obsługuje ekran i API na tym samym porcie. Poprzedni adres `/api/loona/pilot/` prowadzi do `/loona`.
 
 ## Sesja i obserwacja

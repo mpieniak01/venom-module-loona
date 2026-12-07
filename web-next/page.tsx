@@ -5,8 +5,9 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Download, RefreshCw, Sq
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/lib/i18n";
+import { ControlSlider } from "./components/control-slider";
 import { LoonaMedia } from "./components/loona-media";
-import type { LoonaStatus } from "./lib/loona-api";
+import type { LoonaPoseAxis, LoonaStatus } from "./lib/loona-api";
 import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
 import { useLoona } from "./lib/use-loona";
 import styles from "./loona.module.css";
@@ -17,6 +18,8 @@ const directions = [
   ["backward", ArrowDown, styles.backward],
   ["right", ArrowRight, styles.right],
 ] as const;
+
+const poseAxes = ["head", "left-ear", "right-ear"] as const satisfies readonly LoonaPoseAxis[];
 
 const phaseLabel = {
   idle: "idle",
@@ -172,7 +175,7 @@ export default function LoonaPage() {
   const labels = loonaLabels[language];
   const {
     configured, status, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
-    readStatus, openPilot, closePilot, move, action, show, stop, addNote,
+    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, stop, addNote,
   } = useLoona(labels);
   const [ready, setReady] = useState(false);
   const [selectedShow, setSelectedShow] = useState<number>();
@@ -264,6 +267,26 @@ export default function LoonaPage() {
             </div>
           </Panel>
 
+          {(capabilities?.pose || capabilities?.brightness) && (
+            <Panel title={labels.poseControls}>
+              <div className={styles.poseControls}>
+                {poseAxes.map(axis => {
+                  const limits = capabilities.pose?.[axis];
+                  if (!limits) return null;
+                  const value = status?.pose?.[axis] ?? limits.home;
+                  return <ControlSlider key={axis} label={labels[axis]} limits={limits}
+                    confirmed={value} disabled={!pilotActive || !ready || folded} busy={busy} className={styles.range}
+                    submit={position => setPose(axis, position, ready)} />;
+                })}
+                {capabilities.brightness && status?.readings?.brightness != null && (
+                  <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
+                    confirmed={status.readings.brightness} disabled={!pilotActive} busy={busy} className={styles.range}
+                    submit={setBrightness} />
+                )}
+              </div>
+            </Panel>
+          )}
+
           <Panel title={labels.actions}>
             <div className={styles.actions}>
               {folded && pilotActive && (
@@ -285,8 +308,8 @@ export default function LoonaPage() {
                   {capabilities?.shows.map(number => <option key={number} value={number}>{number}</option>)}
                 </select>
               </label>
-              <Button size="sm" variant="secondary" disabled={!canOpen || !ready || showNumber === undefined}
-                onClick={() => { if (showNumber !== undefined) void show(showNumber, ready); }}>
+              <Button size="sm" variant="secondary" disabled={!canOpen || showNumber === undefined}
+                onClick={() => { if (showNumber !== undefined && window.confirm(labels.showConfirm)) void show(showNumber, true); }}>
                 {labels.show}
               </Button>
             </div>
