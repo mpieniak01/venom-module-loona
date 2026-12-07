@@ -40,7 +40,7 @@ jobs:
         run: |
           # Pin the upstream source to match the 0.1.1 driver API.
           python -m pip install \
-            "loona-robot[http] @ git+https://github.com/mpieniak01/Loona-Robot.git@9eff3dd25767329709f9ee8fcdd12c96ecc84cc7" \
+            "loona-robot[http] @ git+https://github.com/mpieniak01/Loona-Robot.git@f878ea8d03b80e1896f97ede64b6780aec484d1d" \
             ./modules/venom-module-loona "httpx==0.28.1" \
             "pydantic-settings==2.16.0" "pytest==9.0.3" "pytest-cov>=7,<8" "ruff==0.14.8"
           python -m pip check
