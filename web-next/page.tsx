@@ -177,11 +177,12 @@ export default function LoonaPage() {
   const {
     configured, status, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
     readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, showFile, stop, addNote,
-    displaying, resumePreview,
+    displaying, previewRecoveryPending, resumePreview,
   } = useLoona(labels);
   const [ready, setReady] = useState(false);
   const [selectedShow, setSelectedShow] = useState<number>();
   const [displayFile, setDisplayFile] = useState<File>();
+  const [displayFailed, setDisplayFailed] = useState(false);
   const validDisplayFile = displayFile ? displayUpload(displayFile) !== null : false;
   const phase = status?.phase;
   const canOpen = connected && configured === true && phase === "idle" && !busy;
@@ -246,7 +247,7 @@ export default function LoonaPage() {
 
       <div className={styles.grid}>
         <div className={styles.stack}>
-          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} resumePreview={resumePreview} language={language} /></section>
+          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending} resumePreview={resumePreview} language={language} /></section>
           <Telemetry status={status} language={language} labels={labels} />
         </div>
         <div className={styles.stack}>
@@ -296,18 +297,27 @@ export default function LoonaPage() {
             <Panel title={labels.displayTitle}>
               <form className={styles.note} onSubmit={event => {
                 event.preventDefault();
-                if (displayFile && validDisplayFile && canDisplay) void showFile(displayFile);
+                if (displayFile && validDisplayFile && canDisplay) {
+                  setDisplayFailed(false);
+                  void showFile(displayFile).then(success => setDisplayFailed(!success));
+                }
               }}>
                 <label className={styles.field}>
                   <span>{labels.displayFile}</span>
                   <input className={styles.fieldControl} type="file" accept=".jpg,.jpeg,.mp4"
-                    disabled={busy} onChange={event => setDisplayFile(event.currentTarget.files?.[0])} />
+                    disabled={!canDisplay} onChange={event => {
+                      setDisplayFailed(false);
+                      setDisplayFile(event.currentTarget.files?.[0]);
+                    }} />
                 </label>
                 <Button size="sm" type="submit" disabled={!validDisplayFile || !canDisplay}>
                   {displaying ? labels.displaySending : labels.displaySubmit}
                 </Button>
               </form>
+              {!pilotActive && !displaying && <p>{labels.displayRequiresPilot}</p>}
+              {pilotActive && !canDisplay && !displaying && <p>{labels.displayBusy}</p>}
               {displayFile && !validDisplayFile && <p className={styles.error} role="alert">{labels.displayInvalid}</p>}
+              {displayFailed && <p className={styles.error} role="alert">{error ?? labels.displayFailed}</p>}
             </Panel>
           )}
 

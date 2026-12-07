@@ -89,10 +89,11 @@ const disconnected: LoonaMediaState = {
   talking: false,
 };
 
-export function LoonaMedia({ active, displaying, resumePreview, language }: {
+export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language }: {
   active: boolean;
   displaying: boolean;
   resumePreview: number;
+  previewRecoveryPending: boolean;
   language: keyof typeof labels;
 }) {
   const t = labels[language];
@@ -144,17 +145,14 @@ export function LoonaMedia({ active, displaying, resumePreview, language }: {
   }, []);
 
   useEffect(() => {
-    if (displaying) {
-      hadPreview.current ||= Boolean(session.current);
-      return;
-    }
+    if (displaying) hadPreview.current ||= Boolean(session.current);
+    if (!active) session.current?.close(undefined, !displaying);
+    if (displaying || previewRecoveryPending) return;
+
     const reopen = hadPreview.current && resumePreview !== resumed.current;
     hadPreview.current = false;
     resumed.current = resumePreview;
-    if (!active) {
-      session.current?.close();
-      return;
-    }
+    if (!active) return;
     if (reopen) {
       const timer = setTimeout(() => {
         session.current?.close(undefined, false);
@@ -162,7 +160,7 @@ export function LoonaMedia({ active, displaying, resumePreview, language }: {
       }, 0);
       return () => clearTimeout(timer);
     }
-  }, [active, displaying, resumePreview, startPreview]);
+  }, [active, displaying, previewRecoveryPending, resumePreview, startPreview]);
 
   function togglePreview() {
     if (session.current) session.current.close();
