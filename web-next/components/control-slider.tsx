@@ -4,7 +4,7 @@ import type { LoonaRange } from "../lib/loona-api";
 export function ControlSlider({ label, limits, confirmed, disabled, busy, submit, className }: {
   label: string;
   limits: LoonaRange;
-  confirmed: number;
+  confirmed: number | null;
   disabled: boolean;
   busy: boolean;
   submit: (value: number) => Promise<boolean>;
@@ -46,9 +46,9 @@ export function ControlSlider({ label, limits, confirmed, disabled, busy, submit
   return (
     <div className={className}>
       <label htmlFor={id}>{label}</label>
-      <output>{value}</output>
-      <input id={id} type="range" min={limits.min} max={limits.max} value={value}
-        disabled={disabled}
+      <output>{value ?? "—"}</output>
+      <input id={id} type="range" min={limits.min} max={limits.max} value={value ?? limits.min}
+        disabled={disabled || confirmed === null}
         aria-disabled={busy || undefined}
         onChange={event => {
           if (!busy && !submitting.current) setDraft(event.currentTarget.valueAsNumber);

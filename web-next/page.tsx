@@ -54,6 +54,7 @@ function Telemetry({ status, language, labels }: {
   labels: LoonaLabels;
 }) {
   const reading = status?.readings;
+  const timestamp = reading ? `${labels.lastReading} · ${timeLabel(reading.time, language)}` : labels.noReadings;
   const mode = status?.mode ?? reading?.mode;
   const posture = status?.posture ?? reading?.posture;
   const metrics = [
@@ -66,15 +67,13 @@ function Telemetry({ status, language, labels }: {
 
   return (
     <Panel title={labels.telemetry} action={
-      <span className={styles.muted}>
-        {reading ? `${labels.lastReading} · ${timeLabel(reading.time, language)}` : labels.noReadings}
-      </span>
+      <span className={styles.muted} title={timestamp}>{timestamp}</span>
     }>
       <dl className={styles.metrics}>
         {metrics.map(([label, value]) => (
           <div className={styles.metric} key={label}>
             <dt>{label}</dt>
-            <dd>{value}</dd>
+            <dd title={String(value)}>{value}</dd>
           </div>
         ))}
       </dl>
@@ -112,6 +111,14 @@ function Journal({ labels, language, events, disabled, addNote }: {
         <Download size={15} aria-hidden="true" />{labels.download}
       </Button>
     }>
+      <form className={styles.note} onSubmit={submit}>
+        <label htmlFor="loona-note" className={styles.field}>
+          <span>{labels.note}</span>
+          <input id="loona-note" className={styles.fieldControl} value={note}
+            maxLength={280} onChange={event => setNote(event.target.value)} />
+        </label>
+        <Button type="submit" variant="secondary" size="sm" disabled={disabled || !note.trim()}>{labels.saveNote}</Button>
+      </form>
       {!events.length ? <p className={styles.empty}>{labels.noEvents}</p> : (
         <ol className={styles.events}>
           {events.slice().reverse().map(event => (
@@ -122,14 +129,6 @@ function Journal({ labels, language, events, disabled, addNote }: {
           ))}
         </ol>
       )}
-      <form className={styles.note} onSubmit={submit}>
-        <label htmlFor="loona-note" className={styles.field}>
-          <span>{labels.note}</span>
-          <input id="loona-note" className={styles.fieldControl} value={note}
-            maxLength={280} onChange={event => setNote(event.target.value)} />
-        </label>
-        <Button type="submit" variant="secondary" size="sm" disabled={disabled || !note.trim()}>{labels.saveNote}</Button>
-      </form>
     </Panel>
   );
 }
@@ -219,7 +218,7 @@ export default function LoonaPage() {
         <div className={styles.brand}>
           <span className={styles.brandIcon}><Bot size={23} aria-hidden="true" /></span>
           <h1>{labels.title}</h1>
-          <Badge className={styles.pill} tone={connectionTone} role="status">{connectionText}</Badge>
+          <Badge className={styles.pill} tone={connectionTone} role="status" title={connectionText}>{connectionText}</Badge>
         </div>
         <div className={styles.toolbar}>
           <Button size="sm" variant="secondary" disabled={!canRead} onClick={() => void readStatus()}>
@@ -238,12 +237,6 @@ export default function LoonaPage() {
           </Button>
         </div>
       </header>
-
-      {configured === false && <p className={styles.notice}>{labels.setupHint}</p>}
-      {error && <p className={styles.error} role="alert">{error}</p>}
-      {operation?.detail && operation.state !== "failed" && (
-        <p className={styles.notice} role="status"><strong>{labels.insight}</strong> · {operation.detail}</p>
-      )}
 
       <div className={styles.grid}>
         <div className={styles.stack}>
@@ -284,9 +277,9 @@ export default function LoonaPage() {
                     confirmed={value} disabled={!pilotActive || !ready || folded} busy={busy} className={styles.range}
                     submit={position => setPose(axis, position, ready)} />;
                 })}
-                {capabilities.brightness && status?.readings?.brightness != null && (
+                {capabilities.brightness && (
                   <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
-                    confirmed={status.readings.brightness} disabled={!pilotActive} busy={busy} className={styles.range}
+                    confirmed={status?.readings?.brightness ?? null} disabled={!pilotActive} busy={busy} className={styles.range}
                     submit={setBrightness} />
                 )}
               </div>
@@ -295,7 +288,7 @@ export default function LoonaPage() {
 
           {capabilities?.blockly_display && (
             <Panel title={labels.displayTitle}>
-              <form className={styles.note} onSubmit={event => {
+              <form className={styles.displayForm} onSubmit={event => {
                 event.preventDefault();
                 if (displayFile && validDisplayFile && canDisplay) {
                   setDisplayFailed(false);
@@ -314,20 +307,20 @@ export default function LoonaPage() {
                   {displaying ? labels.displaySending : labels.displaySubmit}
                 </Button>
               </form>
-              {!pilotActive && !displaying && <p>{labels.displayRequiresPilot}</p>}
-              {pilotActive && !canDisplay && !displaying && <p>{labels.displayBusy}</p>}
-              {displayFile && !validDisplayFile && <p className={styles.error} role="alert">{labels.displayInvalid}</p>}
-              {displayFailed && <p className={styles.error} role="alert">{error ?? labels.displayFailed}</p>}
+              <div className={styles.displayFeedback}>
+                {!pilotActive && !displaying && <p>{labels.displayRequiresPilot}</p>}
+                {pilotActive && !canDisplay && !displaying && <p>{labels.displayBusy}</p>}
+                {displayFile && !validDisplayFile && <p className={styles.error} role="alert">{labels.displayInvalid}</p>}
+                {displayFailed && <p className={styles.error} role="alert">{error ?? labels.displayFailed}</p>}
+              </div>
             </Panel>
           )}
 
           <Panel title={labels.actions}>
             <div className={styles.actions}>
-              {folded && pilotActive && (
-                <Button size="sm" variant="secondary" disabled={!canAct} onClick={() => void action("stand", ready)}>
-                  {labels.stand}
-                </Button>
-              )}
+              <Button size="sm" variant="secondary" disabled={!canAct || !folded} onClick={() => void action("stand", ready)}>
+                {labels.stand}
+              </Button>
               {capabilities?.actions.map(({ id }) => (
                 <Button key={id} size="sm" variant="secondary" disabled={!canAct || folded}
                   onClick={() => void action(id, ready)}>{labels[id]}</Button>
@@ -352,6 +345,13 @@ export default function LoonaPage() {
       </div>
       <Journal labels={labels} language={language} events={status?.events ?? []}
         disabled={!connected || configured !== true || busy} addNote={addNote} />
+      <div className={styles.activity}>
+        {configured === false && <p className={styles.notice}>{labels.setupHint}</p>}
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        {operation?.detail && operation.state !== "failed" && (
+          <p className={styles.notice} role="status"><strong>{labels.insight}</strong> · {operation.detail}</p>
+        )}
+      </div>
     </div>
   );
 }

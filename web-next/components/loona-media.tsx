@@ -180,7 +180,7 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
           <Camera size={18} aria-hidden="true" />
           {t.title}
         </h2>
-        <Badge tone={tone} role="status">{stateText}</Badge>
+        <Badge className={styles.status} tone={tone} role="status" title={stateText}>{stateText}</Badge>
       </div>
       <div className={styles.preview}>
         <video ref={video} className={styles.video} autoPlay playsInline muted aria-label={t.video} />
@@ -188,6 +188,12 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
           <div className={styles.placeholder}>
             <VideoOff size={28} aria-hidden="true" />
             <p>{emptyText}</p>
+          </div>
+        )}
+        {(state.talking || state.issue) && (
+          <div className={styles.overlay}>
+            {state.talking && <p className={styles.talking} role="status">{t.talking}</p>}
+            {state.issue && <p className={styles.issue} role="alert">{t[state.issue]}</p>}
           </div>
         )}
       </div>
@@ -235,8 +241,7 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
           <Mic size={16} aria-hidden="true" />{t.talk}
         </Button>
       </div>
-      {state.talking && <p className={styles.talking} role="status">{t.talking}</p>}
-      {state.issue && <p className={styles.issue} role="alert">{t[state.issue]}</p>}
+
     </div>
   );
 }

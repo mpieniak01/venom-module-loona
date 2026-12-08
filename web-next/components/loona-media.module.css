@@ -5,11 +5,11 @@
 }
 
 .header {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(52%);
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 10px;
+  min-height: 34px;
 }
 
 .title {
@@ -20,6 +20,14 @@
   color: var(--text-heading);
   font-size: 17px;
   font-weight: 650;
+}
+
+.status {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .title svg {
@@ -48,6 +56,8 @@
 }
 
 .placeholder {
+  position: absolute;
+  inset: 0;
   z-index: 1;
   display: grid;
   justify-items: center;
@@ -63,10 +73,32 @@
 }
 
 .controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+
+.controls > button {
+  min-width: 0;
+  height: 44px;
+  white-space: normal;
+  line-height: 1.15;
+}
+
+.overlay {
+  position: absolute;
+  z-index: 2;
+  inset: auto 8px 8px;
+  display: grid;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.talking {
+  justify-self: start;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #030b14;
 }
 
 .pushToTalk {
