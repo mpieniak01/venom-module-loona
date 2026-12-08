@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from time import monotonic, sleep
 from uuid import uuid4
 
 import pytest
@@ -24,6 +25,10 @@ class FakeController:
         self.commands = []
         self.close_timeout = None
         self.readings = None
+        self.phase = "idle"
+        self.owner = None
+        self.operations = {}
+        self.heartbeats = 0
 
     def info(self):
         return {"configured": True}
@@ -31,8 +36,8 @@ class FakeController:
     def status(self, *, touch=True):
         self.touch_calls.append(touch)
         return {
-            "phase": "idle",
-            "mode": None,
+            "phase": self.phase,
+            "mode": 1000 if self.phase == "active" else None,
             "posture": None,
             "busy": False,
             "media": None,
@@ -43,14 +48,29 @@ class FakeController:
 
     def submit(self, action, parameters):
         self.commands.append((action, parameters))
-        return {
+        operation = {
             "id": str(uuid4()),
             "action": action,
-            "state": "queued",
+            "state": "confirmed" if action == "open" else "completed",
             "created_at": datetime.now(UTC),
             "updated_at": datetime.now(UTC),
             "detail": None,
         }
+        if action == "open":
+            self.phase = "active"
+            self.owner = operation["id"]
+        elif action == "close":
+            self.phase = "idle"
+            self.owner = None
+        self.operations[operation["id"]] = operation
+        return operation
+
+    def operation(self, identifier):
+        return self.operations.get(identifier)
+
+    def refresh_session(self, identifier):
+        self.heartbeats += 1
+        return self.owner == identifier
 
     def close(self, *, timeout):
         self.close_timeout = timeout
@@ -187,6 +207,60 @@ def test_verified_proxy_keeps_the_panel_and_api_on_the_same_origin(module, monke
             == 403
         )
         assert module.state.loona_service.controller.commands == [("stop", {})]
+
+
+def wait_for_reservation(client, phase):
+    end = monotonic() + 2
+    while monotonic() < end:
+        state = client.get("/api/loona/v1/reservation").json()
+        if state["phase"] == phase:
+            return state
+        sleep(0.01)
+    pytest.fail(f"Expected {phase}, got {state}")
+
+
+def test_reservation_survives_without_views_and_releases_explicitly(module, monkeypatch):
+    from venom_module_loona import reservation
+
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(reservation, "HEARTBEAT_SECONDS", 0.05)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1/reservation"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as pilot:
+        controller = module.state.loona_service.controller
+        created = pilot.post(route, headers=headers)
+        assert created.status_code == 202
+        assert created.json()["phase"] == "reserving"
+        state = wait_for_reservation(pilot, "reserved")
+        assert pilot.post(route, headers=headers).json() == state
+        before = controller.heartbeats
+        sleep(0.15)
+        assert controller.heartbeats > before
+        assert controller.commands == [("open", {}), ("stop", {})]
+        assert pilot.delete(route + "?generation=0", headers=headers).status_code == 409
+        assert pilot.post("/api/loona/v1/stop", headers=headers).status_code == 202
+        assert pilot.get(route).json()["phase"] == "reserved"
+        released = pilot.delete(route + f"?generation={state['generation']}", headers=headers)
+        assert released.status_code == 202
+        wait_for_reservation(pilot, "available")
+        assert controller.commands == [("open", {}), ("stop", {}), ("stop", {}), ("close", {})]
+
+
+def test_reservation_lost_and_foreign_session_never_released(module, monkeypatch):
+    from venom_module_loona import reservation
+
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(reservation, "HEARTBEAT_SECONDS", 0.05)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1/reservation"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        controller = module.state.loona_service.controller
+        assert client.post(route, headers=headers).status_code == 202
+        wait_for_reservation(client, "reserved")
+        controller.owner = "other"
+        wait_for_reservation(client, "lost")
+        assert client.delete(route, headers=headers).status_code == 409
+        assert controller.commands == [("open", {}), ("stop", {})]
 
 
 def test_two_hosts_get_distinct_controllers(module):

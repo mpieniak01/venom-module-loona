@@ -6,6 +6,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import {
   LOONA_API_PREFIX,
   type LoonaOperation,
+  type LoonaReservationPhase,
   type LoonaStatus,
 } from "../../web-next/lib/loona-api";
 import { loonaLabels } from "../../web-next/lib/loona-labels";
@@ -23,6 +24,7 @@ const idle: LoonaStatus = {
   drive_state: "unknown",
 };
 const active: LoonaStatus = { ...idle, phase: "active", mode: 1000, posture: 50000 };
+const reservation = (phase: LoonaReservationPhase) => ({ phase, generation: 1, reason: null });
 const operation = (id: string, state: LoonaOperation["state"]): LoonaOperation => ({
   id,
   action: id,
@@ -55,6 +57,7 @@ function mockTransport(context: TestContext, route: Route) {
     const result = route(path, method, init);
     if (result) return result;
     if (path === "/pilot/heartbeat") return new Response(null, { status: 204 });
+    if (path === "/reservation" && method === "GET") return json(reservation("available"));
     assert.fail(`Unexpected request ${method} ${path}`);
   });
   return calls;
@@ -84,9 +87,10 @@ test("pose and brightness use the owned pilot session", async (context) => {
   const settings: [string, unknown][] = [];
   mockTransport(context, (path, method, init) => {
     if (path === "/status") return json(state);
-    if (path === "/pilot" && method === "POST") {
+    if (path === "/reservation" && method === "GET") return json(reservation(state.phase === "idle" ? "available" : "reserved"));
+    if (path === "/reservation" && method === "POST") {
       state = active;
-      return json(operation("open", "confirmed"), 202);
+      return json(reservation("reserved"), 202);
     }
     if (path === "/pose" || path === "/brightness") {
       settings.push([path, JSON.parse(String(init?.body))]);
@@ -97,6 +101,7 @@ test("pose and brightness use the owned pilot session", async (context) => {
   await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
   await act(async () => assert.equal(await view.result.current.setBrightness(46), false));
   await act(() => view.result.current.openPilot());
+  await waitFor(() => assert.equal(view.result.current.status?.phase, "active"), { timeout: 1_800 });
   await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
   await act(async () => assert.equal(await view.result.current.setPose("head", 700, false), false));
   await act(async () => assert.equal(await view.result.current.setPose("right-ear", 1800, true), true));
@@ -114,9 +119,10 @@ test("STOP supersedes a pending command and follows its HTTP submission", async 
   const submission = new Promise<Response>((resolve) => { acceptMove = resolve; });
   const calls = mockTransport(context, (path, method) => {
     if (path === "/status") return json(state);
-    if (path === "/pilot" && method === "POST") {
+    if (path === "/reservation" && method === "GET") return json(reservation(state.phase === "idle" ? "available" : "reserved"));
+    if (path === "/reservation" && method === "POST") {
       state = active;
-      return json(operation("open", "confirmed"), 202);
+      return json(reservation("reserved"), 202);
     }
     if (path === "/movements") return submission;
     if (path === "/stop") return json(operation("stop", "completed"), 202);
@@ -124,6 +130,7 @@ test("STOP supersedes a pending command and follows its HTTP submission", async 
   const view = renderHook(useLoona);
   await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
   await act(() => view.result.current.openPilot());
+  await waitFor(() => assert.equal(view.result.current.status?.phase, "active"), { timeout: 1_800 });
   await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
   let move!: Promise<void>;
   let stop!: Promise<void>;
@@ -188,9 +195,9 @@ test("a confirmed show keeps its own heartbeat until the show completes", async 
 
 
 test("operator errors show the reason in the current language", async (context) => {
-  mockTransport(context, (path) => {
+  mockTransport(context, (path, method) => {
     if (path === "/status") return json(idle);
-    if (path === "/pilot") return json({ detail: { reason_code: "LOONA_ENVIRONMENT_READ_ONLY" } }, 403);
+    if (path === "/reservation" && method === "POST") return json({ detail: { reason_code: "LOONA_ENVIRONMENT_READ_ONLY" } }, 403);
   });
   const view = renderHook(({ labels }) => useLoona(labels), { initialProps: { labels: loonaLabels.en } });
   await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
@@ -200,107 +207,54 @@ test("operator errors show the reason in the current language", async (context) 
   assert.equal(view.result.current.error, loonaLabels.pl.readOnly);
 });
 
-test("reconnecting cannot drive or close another panel's session before heartbeat verifies ownership", async (context) => {
-  let phase: "idle" | "owned" | "offline" | "other" = "idle";
-  let rejectOwner!: (response: Response) => void;
-  const recheck = new Promise<Response>((resolve) => { rejectOwner = resolve; });
-  let verifying = false;
-  const calls = mockTransport(context, (path, method, init) => {
-    if (path === "/status") {
-      if (phase === "offline") return Promise.reject(new TypeError("disconnected"));
-      return json(phase === "idle" ? idle : active);
-    }
-    if (path === "/pilot" && method === "POST") {
-      phase = "owned";
-      return json(operation("owner", "confirmed"), 202);
-    }
-    if (path === "/pilot/heartbeat" && phase === "other") {
-      assert.deepEqual(JSON.parse(String(init?.body)), { operation_id: "owner" });
-      verifying = true;
-      return recheck;
+
+test("a new view sees an existing shared reservation and STOP preserves it", async (context) => {
+  let phase: "reserved" | "releasing" | "available" = "reserved";
+  const calls = mockTransport(context, (path, method) => {
+    if (path === "/status") return json(phase === "available" ? idle : active);
+    if (path === "/reservation" && method === "GET") return json(reservation(phase));
+    if (path === "/stop") return json(operation("stop", "completed"), 202);
+    if (path === "/reservation?generation=1" && method === "DELETE") {
+      phase = "available";
+      return json(reservation("releasing"), 202);
     }
   });
+  const first = renderHook(useLoona);
+  await waitFor(() => assert.equal(first.result.current.ownsSession, true));
+  first.unmount();
+  const second = renderHook(useLoona);
+  await waitFor(() => assert.equal(second.result.current.ownsSession, true));
+  await act(() => second.result.current.stop());
+  assert.equal(second.result.current.ownsSession, true);
+  await act(() => second.result.current.closePilot());
+  assert.equal(second.result.current.ownsSession, false);
+  assert.ok(calls.includes("DELETE /reservation?generation=1"));
+  assert.ok(!calls.includes("POST /pilot/heartbeat"));
+  assert.ok(!calls.includes("POST /reservation"));
+});
+
+test("reconnecting cannot drive or release an unrelated pilot", async (context) => {
+  let phase: "reserved" | "offline" | "other" = "reserved";
+  const calls = mockTransport(context, (path, method) => {
+    if (path === "/status") {
+      if (phase === "offline") return Promise.reject(new TypeError("disconnected"));
+      return json(active);
+    }
+    if (path === "/reservation" && method === "GET") return json(reservation(phase === "other" ? "other" : "reserved"));
+  });
   const view = renderHook(useLoona);
-  await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
-  await act(() => view.result.current.openPilot());
-  await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
+  await waitFor(() => assert.equal(view.result.current.ownsSession, true));
   phase = "offline";
   await waitFor(() => assert.equal(view.result.current.connected, false), { timeout: 1_800 });
   phase = "other";
-  await waitFor(() => {
-    assert.ok(verifying);
-    assert.equal(view.result.current.status?.phase, "active");
-    assert.equal(view.result.current.checkingSession, true);
-    assert.equal(view.result.current.ownsSession, false);
-  }, { timeout: 1_800 });
+  await waitFor(() => assert.equal(view.result.current.reservation?.phase, "other"), { timeout: 1_800 });
+  assert.equal(view.result.current.ownsSession, false);
   await act(async () => {
     await view.result.current.move("forward", true);
     await view.result.current.closePilot();
-    rejectOwner(json({ detail: "No longer the owner" }, 409));
   });
-  await waitFor(() => assert.equal(view.result.current.checkingSession, false));
-  assert.equal(view.result.current.ownsSession, false);
   assert.ok(!calls.includes("POST /movements"));
-  assert.ok(!calls.includes("DELETE /pilot"));
-});
-
-test("STOP preserves ownership if the earlier pilot POST succeeds after observation is cancelled", async (context) => {
-  let state = idle;
-  let acceptPilot!: (response: Response) => void;
-  const submission = new Promise<Response>((resolve) => { acceptPilot = resolve; });
-  const calls = mockTransport(context, (path, method, init) => {
-    if (path === "/status") return json(state);
-    if (path === "/pilot" && method === "POST") return submission;
-    if (path === "/stop") return json(operation("stop", "completed"), 202);
-    if (path === "/pilot/heartbeat") {
-      assert.deepEqual(JSON.parse(String(init?.body)), { operation_id: "late-owner" });
-      return new Response(null, { status: 204 });
-    }
-  });
-  const view = renderHook(useLoona);
-  await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
-  let open!: Promise<void>;
-  let stop!: Promise<void>;
-  act(() => {
-    open = view.result.current.openPilot();
-    stop = view.result.current.stop();
-  });
-  assert.ok(!calls.includes("POST /stop"));
-  await act(async () => {
-    state = active;
-    acceptPilot(json(operation("late-owner", "queued"), 202));
-    await Promise.all([open, stop]);
-  });
-  assert.ok(calls.includes("POST /stop"));
-  assert.ok(!calls.includes("GET /operations/late-owner"));
-  await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
-});
-
-test("the session token survives a failed operation read and can be verified again", async (context) => {
-  let state = idle;
-  const calls = mockTransport(context, (path, method, init) => {
-    if (path === "/status") return json(state);
-    if (path === "/pilot" && method === "POST") {
-      state = active;
-      return json(operation("owner", "queued"), 202);
-    }
-    if (path === "/operations/owner") return Promise.reject(new TypeError("status connection lost"));
-    if (path === "/pilot/heartbeat") {
-      assert.deepEqual(JSON.parse(String(init?.body)), { operation_id: "owner" });
-      return new Response(null, { status: 204 });
-    }
-    if (path === "/pilot" && method === "DELETE") {
-      return json(operation("close", "completed"), 202);
-    }
-  });
-  const view = renderHook(useLoona);
-  await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
-  await act(() => view.result.current.openPilot());
-  assert.equal(view.result.current.error, "status connection lost");
-  await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
-  await act(() => view.result.current.closePilot());
-  assert.ok(calls.includes("DELETE /pilot"));
-  assert.equal(view.result.current.ownsSession, false);
+  assert.ok(calls.every(call => !call.startsWith("DELETE /")));
 });
 
 for (const scenario of ["restore", "existing", "status-retry", "stop-during-retry"] as const) {
@@ -318,9 +272,10 @@ for (const scenario of ["restore", "existing", "status-retry", "stop-during-retr
         return json(state);
       }
       if (path === "/stop") return json(operation("stop", "completed"), 202);
-      if (path === "/pilot" && method === "POST") {
+      if (path === "/reservation" && method === "GET") return json(reservation(state.phase === "idle" ? "available" : "reserved"));
+    if (path === "/reservation" && method === "POST") {
         state = { ...active, media: { id: "original", phase: "connected", frame_age_seconds: 0.1 } };
-        return json(operation("owner", "confirmed"), 202);
+        return json(reservation("reserved"), 202);
       }
       if (path === "/blockly/display") {
         assert.equal(init?.body, image);
@@ -343,6 +298,7 @@ for (const scenario of ["restore", "existing", "status-retry", "stop-during-retr
     await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
     await act(async () => assert.equal(await view.result.current.showFile(image), false));
     await act(() => view.result.current.openPilot());
+    await waitFor(() => assert.equal(view.result.current.status?.phase, "active"), { timeout: 1_800 });
     await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
     let display!: Promise<boolean>;
     act(() => { display = view.result.current.showFile(image); });

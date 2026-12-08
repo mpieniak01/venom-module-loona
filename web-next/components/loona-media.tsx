@@ -1,6 +1,7 @@
 "use client";
 
 import { Camera, Headphones, Mic, VideoOff } from "lucide-react";
+import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -89,12 +90,14 @@ const disconnected: LoonaMediaState = {
   talking: false,
 };
 
-export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language }: {
+export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language, sharedMedia, videoOnly = false }: {
   active: boolean;
   displaying: boolean;
   resumePreview: number;
   previewRecoveryPending: boolean;
   language: keyof typeof labels;
+  sharedMedia?: { id: string; phase: string; frame_age_seconds: number | null } | null;
+  videoOnly?: boolean;
 }) {
   const t = labels[language];
   const video = useRef<HTMLVideoElement>(null);
@@ -167,11 +170,13 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
     else if (active) startPreview();
   }
 
-  const stateText = state.phase === "closed" ? t.off
+  const sharedImage = active && !open && sharedMedia?.phase === "connected" && sharedMedia.frame_age_seconds !== null && sharedMedia.frame_age_seconds < 2.5
+    ? "/api/loona/v1/media/" + encodeURIComponent(sharedMedia.id) + "/stream.mjpg" : null;
+  const stateText = sharedImage ? t.connected : state.phase === "closed" ? t.off
     : state.phase === "connected" && !state.hasVideo ? t.awaiting
     : t[state.phase];
   const emptyText = open ? stateText : active ? t.ready : t.needPilot;
-  const tone = state.phase === "connected" && state.hasVideo ? "success" : open ? "warning" : "neutral";
+  const tone = (sharedImage || (state.phase === "connected" && state.hasVideo)) ? "success" : open ? "warning" : "neutral";
 
   return (
     <div className={styles.media}>
@@ -184,7 +189,8 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
       </div>
       <div className={styles.preview}>
         <video ref={video} className={styles.video} autoPlay playsInline muted aria-label={t.video} />
-        {!state.hasVideo && (
+        {sharedImage && <Image src={sharedImage} alt={t.video} fill unoptimized className={styles.video} />}
+        {!state.hasVideo && !sharedImage && (
           <div className={styles.placeholder}>
             <VideoOff size={28} aria-hidden="true" />
             <p>{emptyText}</p>
@@ -199,11 +205,11 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
       </div>
       <audio ref={audio} muted />
       <div className={styles.controls}>
-        <Button size="sm" variant={open ? "secondary" : "primary"} onClick={togglePreview} disabled={displaying || (!active && !open)}>
+        <Button size="sm" variant={open ? "secondary" : "primary"} onClick={togglePreview} disabled={displaying || Boolean(sharedMedia && !open) || (!active && !open)}>
           {open ? <VideoOff size={16} aria-hidden="true" /> : <Camera size={16} aria-hidden="true" />}
           {open ? t.stop : t.start}
         </Button>
-        <Button
+        {!videoOnly && <><Button
           size="sm"
           variant={state.listening ? "primary" : "secondary"}
           disabled={displaying || !state.hasAudio}
@@ -239,7 +245,7 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
           }}
         >
           <Mic size={16} aria-hidden="true" />{t.talk}
-        </Button>
+        </Button></>}
       </div>
 
     </div>

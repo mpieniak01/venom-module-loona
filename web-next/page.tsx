@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Download, RefreshCw, Square } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -134,6 +135,35 @@ function Journal({ labels, language, events, disabled, addNote }: {
 }
 
 export default function LoonaPage() {
+  return <Suspense fallback={null}><LoonaView /></Suspense>;
+}
+
+function LoonaView() {
+  const previewOnly = useSearchParams().get("preview") === "1";
+  return previewOnly ? <LoonaPreview /> : <LoonaPilot />;
+}
+
+function LoonaPreview() {
+  const { language } = useLanguage();
+  const { connected, status, reservation, displaying, previewRecoveryPending, resumePreview } = useLoona(loonaLabels[language]);
+  const active = connected && reservation?.phase === "reserved" && status?.phase === "active" && status.mode === 1000;
+  return <section data-loona-camera-only>
+    <style>{`
+      [data-console-body]:has([data-loona-camera-only]) > :not([data-console-column]),
+      [data-console-column]:has([data-loona-camera-only]) > :not([data-console-main]) {
+        display: none;
+      }
+      [data-console-column]:has([data-loona-camera-only]),
+      [data-console-main]:has([data-loona-camera-only]) {
+        padding: 0;
+      }
+    `}</style>
+    <LoonaMedia language={language} active={active} displaying={displaying}
+      previewRecoveryPending={previewRecoveryPending} resumePreview={resumePreview} sharedMedia={status?.media} videoOnly />
+  </section>;
+}
+
+function LoonaPilot() {
   const { language } = useLanguage();
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -174,20 +204,23 @@ export default function LoonaPage() {
   }, []);
   const labels = loonaLabels[language];
   const {
-    configured, status, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
+    configured, status, reservation, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
     readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, showFile, stop, addNote,
     displaying, previewRecoveryPending, resumePreview,
   } = useLoona(labels);
-  const [ready, setReady] = useState(false);
+  const [readyFor, setReadyFor] = useState<number | null>(null);
   const [selectedShow, setSelectedShow] = useState<number>();
   const [displayFile, setDisplayFile] = useState<File>();
   const [displayFailed, setDisplayFailed] = useState(false);
   const validDisplayFile = displayFile ? displayUpload(displayFile) !== null : false;
   const phase = status?.phase;
-  const canOpen = connected && configured === true && phase === "idle" && !busy;
-  const canClose = connected && ownsSession && phase !== "idle" && phase !== "reading";
+  const canOpen = connected && configured === true && phase === "idle" && !busy &&
+    (reservation?.phase === "available" || reservation?.phase === "lost");
+  const canClose = connected && !busy && (reservation?.phase === "reserved" || reservation?.phase === "reserving" ||
+    (ownsSession && phase !== "idle" && phase !== "reading"));
   const canStop = connected && Boolean(phase && phase !== "idle" && phase !== "reading");
-  const pilotActive = connected && ownsSession && phase === "active" && status?.mode === 1000;
+  const pilotActive = connected && reservation?.phase === "reserved" && phase === "active" && status?.mode === 1000;
+  const ready = pilotActive && readyFor === reservation.generation;
   const folded = status?.posture === 40000;
   const canAct = pilotActive && ready && !busy;
   const canDisplay = pilotActive && !busy && !status?.busy;
@@ -195,16 +228,26 @@ export default function LoonaPage() {
   const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy;
   const connectionText = loading ? labels.loading : configured === false ? labels.notConfigured :
     !connected || !phase ? labels.panelUnavailable :
+    reservation?.phase === "lost" ? labels.reservationLost :
+    reservation?.phase === "reserving" ? labels.reserving :
+    reservation?.phase === "releasing" ? labels.releasing :
+    reservation?.phase === "reserved" ? labels.reserved :
     checkingSession && phase !== "idle" ? labels.checkingSession :
     phase === "active" && !ownsSession ? labels.otherSession : labels[phaseLabel[phase]];
   const connectionTone = loading ? "neutral" :
     configured === false ? "warning" : !connected ? "danger" : pilotActive ? "success" : "neutral";
 
   useEffect(() => {
+    const disarm = () => { if (document.hidden) setReadyFor(null); };
+    document.addEventListener("visibilitychange", disarm);
+    return () => document.removeEventListener("visibilitychange", disarm);
+  }, []);
+
+  useEffect(() => {
     if (!canStop) return;
     function handleEscape(event: KeyboardEvent) {
       if (event.key === "Escape" && !event.repeat) {
-        setReady(false);
+        setReadyFor(null);
         void stop();
       }
     }
@@ -225,14 +268,14 @@ export default function LoonaPage() {
             <RefreshCw size={16} aria-hidden="true" />{labels.refresh}
           </Button>
           {canClose ? (
-            <Button size="sm" variant="secondary" title={labels.closeHint} onClick={() => { setReady(false); void closePilot(); }}>
+            <Button size="sm" variant="secondary" title={labels.closeHint} onClick={() => { setReadyFor(null); void closePilot(); }}>
               {labels.close}
             </Button>
           ) : (
-            <Button size="sm" disabled={!canOpen} onClick={() => { setReady(false); void openPilot(); }}>{labels.open}</Button>
+            <Button size="sm" disabled={!canOpen} onClick={() => { setReadyFor(null); void openPilot(); }}>{labels.open}</Button>
           )}
           <Button size="sm" variant="danger" className={styles.stop} disabled={!canStop}
-            title={labels.stopHint} aria-keyshortcuts="Escape" onClick={() => { setReady(false); void stop(); }}>
+            title={labels.stopHint} aria-keyshortcuts="Escape" onClick={() => { setReadyFor(null); void stop(); }}>
             <Square size={15} aria-hidden="true" />{labels.stop}
           </Button>
         </div>
@@ -240,7 +283,7 @@ export default function LoonaPage() {
 
       <div className={styles.grid}>
         <div className={styles.stack}>
-          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending} resumePreview={resumePreview} language={language} /></section>
+          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending} resumePreview={resumePreview} sharedMedia={status?.media} language={language} /></section>
           <Telemetry status={status} language={language} labels={labels} />
         </div>
         <div className={styles.stack}>
@@ -251,7 +294,7 @@ export default function LoonaPage() {
             </Badge>
           }>
             <label className={styles.ready}>
-              <input type="checkbox" checked={ready} onChange={event => setReady(event.target.checked)} />
+              <input type="checkbox" checked={ready} onChange={event => setReadyFor(event.target.checked ? reservation?.generation ?? null : null)} />
               <span>{labels.ready}</span>
             </label>
             <div className={styles.pad} role="group" aria-label={labels.directions}>
