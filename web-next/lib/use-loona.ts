@@ -9,6 +9,7 @@ import {
   type LoonaDirection,
   type LoonaOperation,
   type LoonaPoseAxis,
+  type LoonaReservation,
   type LoonaStatus,
 } from "./loona-api";
 import { loonaLabels, type LoonaLabels } from "./loona-labels";
@@ -20,7 +21,7 @@ const SHOW_TIMEOUT = 120_000;
 const DISPLAY_TIMEOUT = 55_000;
 const PILOT_MODE = 1000;
 
-type OwnedSession = { id: string; kind: "pilot" | "show" };
+type OwnedSession = { id: string; kind: "show" };
 type Command = {
   path: string;
   body?: unknown;
@@ -99,6 +100,7 @@ async function observeOperation(
 export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [status, setStatus] = useState<LoonaStatus | null>(null);
+  const [reservation, setReservation] = useState<LoonaReservation | null>(null);
   const [capabilities, setCapabilities] = useState<LoonaCapabilities | null>(null);
   const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -114,13 +116,21 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   const runtime = useRef<AbortController | null>(null);
   const configRef = useRef<boolean | null>(null);
   const statusRef = useRef<LoonaStatus | null>(null);
+  const reservationRef = useRef<LoonaReservation | null>(null);
+  const reservationRevision = useRef(0);
+  const reserving = useRef(false);
   const owner = useRef<OwnedSession | null>(null);
   const verifiedOwner = useRef<OwnedSession | null>(null);
   const verifiedUntil = useRef(0);
   const nextHeartbeat = useRef(0);
   const command = useRef<PendingCommand | null>(null);
   const stopping = useRef<AbortController | null>(null);
-  const previewOwner = useRef<OwnedSession | null>(null);
+  const previewOwner = useRef<number | null>(null);
+
+  const applyReservation = useCallback((next: LoonaReservation | null) => {
+    reservationRef.current = next;
+    setReservation(next);
+  }, []);
 
   const clearPreviewRecovery = useCallback(() => {
     previewOwner.current = null;
@@ -146,11 +156,12 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
 
   const restorePreview = useCallback((state: LoonaStatus | null) => {
     const session = previewOwner.current;
-    if (!session || owner.current !== session || stopping.current || !isVerified(session) ||
+    if (session === null || reservationRef.current?.generation !== session ||
+        reservationRef.current.phase !== "reserved" || stopping.current ||
         state?.phase !== "active" || state.mode !== PILOT_MODE || state.busy) return;
     if (!state.media) setResumePreview(value => value + 1);
     clearPreviewRecovery();
-  }, [clearPreviewRecovery, isVerified]);
+  }, [clearPreviewRecovery]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -173,10 +184,16 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
           setCapabilities(supported);
           metadataAt = Date.now() + 10_000;
         }
-        const state = configRef.current
-          ? await loonaRequest<LoonaStatus>("/status", { signal })
-          : null;
+        const revision = reservationRevision.current;
+        const [state, currentReservation] = configRef.current ? await Promise.all([
+          loonaRequest<LoonaStatus>("/status", { signal }),
+          loonaRequest<LoonaReservation>("/reservation", { signal }).catch(error => {
+            if (error instanceof LoonaHttpError && error.status === 404) return null;
+            throw error;
+          }),
+        ]) : [null, null];
         signal.throwIfAborted();
+        if (revision === reservationRevision.current) applyReservation(currentReservation);
         // A suspended tab can miss heartbeats without observing any network error.
         if (verifiedOwner.current && !isVerified(verifiedOwner.current)) setVerified(false);
         statusRef.current = state;
@@ -210,6 +227,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
         if (signal.aborted) return;
         statusRef.current = null;
         setStatus(null);
+        applyReservation(null);
         setConnected(false);
         setVerified(false);
         setPollError(error);
@@ -231,16 +249,18 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
       stopping.current = null;
       owner.current = null;
       verifiedOwner.current = null;
+      reservationRef.current = null;
+      reserving.current = false;
       clearTimeout(timer);
     };
-  }, [isVerified, restorePreview, setOwner, setVerified]);
+  }, [applyReservation, isVerified, restorePreview, setOwner, setVerified]);
 
   const run = useCallback(async (spec: Command): Promise<boolean> => {
     const life = runtime.current;
     if (!life || life.signal.aborted || !configRef.current || command.current || stopping.current) {
       return false;
     }
-    const displayOwner = spec.upload ? owner.current : null;
+    const displayOwner = spec.upload ? reservationRef.current?.generation : undefined;
     const abortObservation = new AbortController();
     const signal = AbortSignal.any([life.signal, abortObservation.signal]);
     const entry = {
@@ -287,12 +307,12 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
       }
       return false;
     } finally {
-      if (displayFinished && displayOwner && !signal.aborted && owner.current === displayOwner) {
+      if (displayFinished && displayOwner !== undefined && !signal.aborted && reservationRef.current?.generation === displayOwner) {
         previewOwner.current = displayOwner;
         setPreviewRecoveryPending(true);
         try {
           const state = await loonaRequest<LoonaStatus>("/status", { signal });
-          if (!signal.aborted && owner.current === displayOwner) {
+          if (!signal.aborted && reservationRef.current?.generation === displayOwner) {
             statusRef.current = state;
             setStatus(state);
             restorePreview(state);
@@ -313,7 +333,9 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     const life = runtime.current;
     if (!life || life.signal.aborted || !configRef.current || stopping.current) return;
     const previousOwner = owner.current;
-    if (endSession && (!isVerified(previousOwner) || !statusRef.current || statusRef.current.phase === "idle")) return;
+    const shared = reservationRef.current;
+    const sharedRelease = shared?.phase === "reserved" || shared?.phase === "reserving";
+    if (endSession && !sharedRelease && (!isVerified(previousOwner) || !statusRef.current || statusRef.current.phase === "idle")) return;
     stopping.current = life;
     clearPreviewRecovery();
     setBusy(true);
@@ -326,6 +348,16 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
       // Polling for the earlier operation result was already cancelled.
       if (prior) await prior.submission.catch(() => undefined);
       life.signal.throwIfAborted();
+      if (endSession && sharedRelease) {
+        if (reservationRef.current?.generation !== shared.generation) return;
+        ++reservationRevision.current;
+        const updated = await loonaRequest<LoonaReservation>("/reservation?generation=" + shared.generation,
+          { method: "DELETE", signal: life.signal });
+        life.signal.throwIfAborted();
+        ++reservationRevision.current;
+        applyReservation(updated);
+        return;
+      }
       if (endSession && (owner.current !== previousOwner || !isVerified(previousOwner))) return;
       const initial = await loonaRequest<LoonaOperation>(endSession ? "/pilot" : "/stop", {
         method: endSession ? "DELETE" : "POST",
@@ -341,14 +373,14 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
         if (!life.signal.aborted) setBusy(false);
       }
     }
-  }, [clearPreviewRecovery, isVerified, setOwner]);
+  }, [applyReservation, clearPreviewRecovery, isVerified, setOwner]);
 
   const canDrive = useCallback(() =>
-    owner.current?.kind === "pilot" && isVerified(owner.current) &&
+    reservationRef.current?.phase === "reserved" &&
     statusRef.current?.phase === "active" &&
     statusRef.current.mode === PILOT_MODE &&
     !statusRef.current.busy,
-  [isVerified]);
+  []);
 
   const readStatus = useCallback(async () => {
     const state = statusRef.current;
@@ -358,10 +390,28 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   }, [canDrive, run]);
 
   const openPilot = useCallback(async () => {
-    if (statusRef.current?.phase === "idle") {
-      await run({ path: "/pilot", session: "pilot" });
+    const life = runtime.current;
+    if (!life || life.signal.aborted || reserving.current || command.current || stopping.current ||
+        statusRef.current?.phase !== "idle" ||
+        !["available", "lost"].includes(reservationRef.current?.phase ?? "")) return;
+    reserving.current = true;
+    ++reservationRevision.current;
+    setBusy(true);
+    setCommandError(null);
+    try {
+      const updated = await loonaRequest<LoonaReservation>("/reservation", { method: "POST", signal: life.signal });
+      life.signal.throwIfAborted();
+      ++reservationRevision.current;
+      applyReservation(updated);
+    } catch (error) {
+      if (!life.signal.aborted) setCommandError(error);
+    } finally {
+      if (!life.signal.aborted) {
+        reserving.current = false;
+        if (!stopping.current) setBusy(false);
+      }
     }
-  }, [run]);
+  }, [applyReservation]);
 
   const closePilot = useCallback(() => interrupt(true), [interrupt]);
   const stop = useCallback(() => interrupt(false), [interrupt]);
@@ -410,8 +460,8 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
 
   const error = commandError ?? pollError;
   return {
-    configured, status, capabilities, connected, loading, busy, displaying, previewRecoveryPending, resumePreview,
-    ownsSession: sessionState === "verified", checkingSession: sessionState === "checking",
+    configured, status, reservation, capabilities, connected, loading, busy, displaying: displaying || Boolean(reservation?.displaying), previewRecoveryPending, resumePreview,
+    ownsSession: reservation?.phase === "reserved" || sessionState === "verified", checkingSession: sessionState === "checking",
     error: error == null ? null : errorMessage(error, labels), operation,
     readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, showFile, stop, addNote,
   };

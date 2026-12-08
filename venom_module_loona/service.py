@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import FastAPI
 from loona_robot import LoonaController
 
 from .config import config_path
+from .reservation import LoonaReservation
 
 STATE_NAME = "loona_service"
 
@@ -20,6 +21,8 @@ class LoonaService:
     controller: LoonaController | None = None
     configuration: str = "unconfigured"
     reason: str = "device_not_configured"
+    reservation: LoonaReservation = field(default_factory=LoonaReservation)
+    display_operation_id: str | None = None
 
     @classmethod
     def load(cls) -> LoonaService:
@@ -45,6 +48,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         try:
+            await service.reservation.close()
             if service.controller is not None:
                 await asyncio.to_thread(service.controller.close, timeout=1.5)
         finally:

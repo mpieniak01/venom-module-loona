@@ -1,6 +1,7 @@
 "use client";
 
 import { Camera, Headphones, Mic, VideoOff } from "lucide-react";
+import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
@@ -89,19 +90,23 @@ const disconnected: LoonaMediaState = {
   talking: false,
 };
 
-export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language }: {
+export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language, sharedMedia, videoOnly = false }: {
   active: boolean;
   displaying: boolean;
   resumePreview: number;
   previewRecoveryPending: boolean;
   language: keyof typeof labels;
+  sharedMedia?: { id: string; phase: string; frame_age_seconds: number | null } | null;
+  videoOnly?: boolean;
 }) {
   const t = labels[language];
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const session = useRef<LoonaMediaSession | null>(null);
   const hadPreview = useRef(false);
-  const resumed = useRef(resumePreview);
+  const previewRequested = useRef(false);
+  const [sharedRetry, setSharedRetry] = useState<{ peer: string; count: number }>();
+
   const [state, setState] = useState<LoonaMediaState>(disconnected);
   const open = state.phase !== "closed";
 
@@ -140,19 +145,23 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
       setState(value);
     });
     session.current = next;
+    previewRequested.current = true;
     setState({ ...disconnected, phase: "opening" });
     void next.start();
   }, []);
 
   useEffect(() => {
-    if (displaying) hadPreview.current ||= Boolean(session.current);
+    if (displaying) hadPreview.current ||= previewRequested.current;
     if (!active) session.current?.close(undefined, !displaying);
     if (displaying || previewRecoveryPending) return;
 
-    const reopen = hadPreview.current && resumePreview !== resumed.current;
+    if (!active) {
+      hadPreview.current = false;
+      previewRequested.current = false;
+      return;
+    }
+    const reopen = hadPreview.current && !sharedMedia;
     hadPreview.current = false;
-    resumed.current = resumePreview;
-    if (!active) return;
     if (reopen) {
       const timer = setTimeout(() => {
         session.current?.close(undefined, false);
@@ -160,18 +169,28 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
       }, 0);
       return () => clearTimeout(timer);
     }
-  }, [active, displaying, previewRecoveryPending, resumePreview, startPreview]);
+  }, [active, displaying, previewRecoveryPending, resumePreview, sharedMedia, startPreview]);
 
   function togglePreview() {
-    if (session.current) session.current.close();
-    else if (active) startPreview();
+    if (session.current) {
+      previewRequested.current = false;
+      hadPreview.current = false;
+      session.current.close();
+    } else if (sharedMedia) {
+      setSharedRetry(previous => ({ peer: sharedMedia.id, count: (previous?.peer === sharedMedia.id ? previous.count : 0) + 1 }));
+    } else if (active) startPreview();
   }
 
-  const stateText = state.phase === "closed" ? t.off
+  const retryCount = sharedRetry && sharedRetry.peer === sharedMedia?.id ? sharedRetry.count : 0;
+  const sharedExhausted = retryCount % 4 === 3;
+  const sharedImage = active && !open && !sharedExhausted && sharedMedia?.phase === "connected" &&
+    sharedMedia.frame_age_seconds !== null && sharedMedia.frame_age_seconds < 2.5
+    ? "/api/loona/v1/media/" + encodeURIComponent(sharedMedia.id) + "/stream.mjpg?attempt=" + retryCount : null;
+  const stateText = sharedImage ? t.connected : state.phase === "closed" ? t.off
     : state.phase === "connected" && !state.hasVideo ? t.awaiting
     : t[state.phase];
   const emptyText = open ? stateText : active ? t.ready : t.needPilot;
-  const tone = state.phase === "connected" && state.hasVideo ? "success" : open ? "warning" : "neutral";
+  const tone = (sharedImage || (state.phase === "connected" && state.hasVideo)) ? "success" : open ? "warning" : "neutral";
 
   return (
     <div className={styles.media}>
@@ -184,7 +203,9 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
       </div>
       <div className={styles.preview}>
         <video ref={video} className={styles.video} autoPlay playsInline muted aria-label={t.video} />
-        {!state.hasVideo && (
+        {sharedImage && sharedMedia && <Image src={sharedImage} alt={t.video} fill unoptimized className={styles.video}
+          onError={() => setSharedRetry({ peer: sharedMedia.id, count: retryCount + 1 })} />}
+        {!state.hasVideo && !sharedImage && (
           <div className={styles.placeholder}>
             <VideoOff size={28} aria-hidden="true" />
             <p>{emptyText}</p>
@@ -199,11 +220,11 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
       </div>
       <audio ref={audio} muted />
       <div className={styles.controls}>
-        <Button size="sm" variant={open ? "secondary" : "primary"} onClick={togglePreview} disabled={displaying || (!active && !open)}>
+        <Button size="sm" variant={open ? "secondary" : "primary"} onClick={togglePreview} disabled={displaying || Boolean(sharedMedia && !open && !sharedExhausted) || (!active && !open)}>
           {open ? <VideoOff size={16} aria-hidden="true" /> : <Camera size={16} aria-hidden="true" />}
           {open ? t.stop : t.start}
         </Button>
-        <Button
+        {!videoOnly && <><Button
           size="sm"
           variant={state.listening ? "primary" : "secondary"}
           disabled={displaying || !state.hasAudio}
@@ -239,7 +260,7 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
           }}
         >
           <Mic size={16} aria-hidden="true" />{t.talk}
-        </Button>
+        </Button></>}
       </div>
 
     </div>

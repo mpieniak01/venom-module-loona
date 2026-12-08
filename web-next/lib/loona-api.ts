@@ -5,6 +5,13 @@ export type LoonaAction = "stand" | "make-a-face" | "shy" | "raise-head" | "lowe
 export type LoonaPoseAxis = "head" | "left-ear" | "right-ear";
 export type LoonaRange = { min: number; max: number };
 export type LoonaPhase = "idle" | "reading" | "connecting" | "active" | "dance-starting" | "dancing";
+export type LoonaReservationPhase = "unavailable" | "available" | "other" | "reserving" | "reserved" | "releasing" | "lost";
+export interface LoonaReservation {
+  phase: LoonaReservationPhase;
+  reason: string | null;
+  generation: number;
+  displaying?: boolean;
+}
 export type LoonaOperationState = "queued" | "sent" | "confirmed" | "completed" | "cancelled" | "failed";
 
 export interface LoonaOperation {

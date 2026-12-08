@@ -11,6 +11,7 @@ from loona_robot.http import create_router
 from venom_core.api.transport_access import require_operator_request
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
+from ..reservation import ReservationState
 from ..service import STATE_NAME, LoonaService, lifespan
 
 API_PREFIX = "/api/loona/v1"
@@ -61,6 +62,12 @@ class _RequestController:
         service = _service.get()
         return {"configured": bool(service and service.configuration == "configured")}
 
+    def submit(self, action: str, message: dict):
+        operation = self.__getattr__("submit")(action, message)
+        if action == "blockly-display":
+            bound_service().display_operation_id = operation["id"]
+        return operation
+
     def __getattr__(self, name: str):
         service = _service.get()
         if service is None or service.controller is None:
@@ -83,6 +90,38 @@ router.include_router(
         passive_status=True,
     )
 )
+
+
+def bound_service() -> LoonaService:
+    service = _service.get()
+    if service is None:
+        raise HTTPException(status_code=503, detail={"reason_code": "LOONA_MODULE_NOT_STARTED"})
+    return service
+
+
+@router.get(f"{API_PREFIX}/reservation", response_model=ReservationState, tags=["Pilot"])
+async def reservation_status() -> ReservationState:
+    service = bound_service()
+    pilot = service.controller if service.configuration == "configured" else None
+    state = service.reservation.status(pilot)
+    display = pilot.operation(service.display_operation_id) if pilot and service.display_operation_id else None
+    return state.model_copy(update={"displaying": bool(display and display["state"] in {"queued", "sent", "confirmed"})})
+
+
+@router.post(f"{API_PREFIX}/reservation", response_model=ReservationState, status_code=202, tags=["Pilot"])
+@router.delete(f"{API_PREFIX}/reservation", response_model=ReservationState, status_code=202, tags=["Pilot"])
+async def change_reservation(request: Request, generation: int | None = None) -> ReservationState:
+    service = bound_service()
+    if service.controller is None or service.configuration != "configured":
+        raise HTTPException(status_code=503, detail={"reason_code": "LOONA_DEVICE_NOT_CONFIGURED"})
+    try:
+        if request.method == "POST":
+            return service.reservation.reserve(service.controller)
+        if generation is None:
+            raise HTTPException(status_code=422, detail="Podaj generację rezerwacji.")
+        return service.reservation.release(service.controller, generation)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get(f"{PILOT_PREFIX}/", include_in_schema=False)
