@@ -23,6 +23,7 @@ class ReservationState(BaseModel):
     phase: ReservationPhase
     reason: str | None = None
     generation: int = 0
+    displaying: bool = False
 
 
 class PilotController(Protocol):

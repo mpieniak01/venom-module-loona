@@ -460,7 +460,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
 
   const error = commandError ?? pollError;
   return {
-    configured, status, reservation, capabilities, connected, loading, busy, displaying, previewRecoveryPending, resumePreview,
+    configured, status, reservation, capabilities, connected, loading, busy, displaying: displaying || Boolean(reservation?.displaying), previewRecoveryPending, resumePreview,
     ownsSession: reservation?.phase === "reserved" || sessionState === "verified", checkingSession: sessionState === "checking",
     error: error == null ? null : errorMessage(error, labels), operation,
     readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, showFile, stop, addNote,

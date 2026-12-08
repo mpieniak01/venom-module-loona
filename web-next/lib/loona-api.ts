@@ -10,6 +10,7 @@ export interface LoonaReservation {
   phase: LoonaReservationPhase;
   reason: string | null;
   generation: number;
+  displaying?: boolean;
 }
 export type LoonaOperationState = "queued" | "sent" | "confirmed" | "completed" | "cancelled" | "failed";
 

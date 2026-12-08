@@ -159,7 +159,7 @@ function LoonaPreview() {
       }
     `}</style>
     <LoonaMedia language={language} active={active} displaying={displaying}
-      previewRecoveryPending={previewRecoveryPending} resumePreview={resumePreview} sharedMedia={status?.media} videoOnly />
+      previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} videoOnly />
   </section>;
 }
 
@@ -283,7 +283,7 @@ function LoonaPilot() {
 
       <div className={styles.grid}>
         <div className={styles.stack}>
-          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending} resumePreview={resumePreview} sharedMedia={status?.media} language={language} /></section>
+          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} language={language} /></section>
           <Telemetry status={status} language={language} labels={labels} />
         </div>
         <div className={styles.stack}>

@@ -22,6 +22,7 @@ class LoonaService:
     configuration: str = "unconfigured"
     reason: str = "device_not_configured"
     reservation: LoonaReservation = field(default_factory=LoonaReservation)
+    display_operation_id: str | None = None
 
     @classmethod
     def load(cls) -> LoonaService:

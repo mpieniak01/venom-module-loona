@@ -237,6 +237,7 @@ def test_reservation_survives_without_views_and_releases_explicitly(module, monk
         sleep(0.15)
         assert controller.heartbeats > before
         assert controller.commands == [("open", {}), ("stop", {})]
+        assert pilot.delete(route, headers=headers).status_code == 422
         assert pilot.delete(route + "?generation=0", headers=headers).status_code == 409
         assert pilot.post("/api/loona/v1/stop", headers=headers).status_code == 202
         assert pilot.get(route).json()["phase"] == "reserved"
@@ -259,8 +260,25 @@ def test_reservation_lost_and_foreign_session_never_released(module, monkeypatch
         wait_for_reservation(client, "reserved")
         controller.owner = "other"
         wait_for_reservation(client, "lost")
-        assert client.delete(route, headers=headers).status_code == 409
+        assert client.delete(route + "?generation=1", headers=headers).status_code == 409
         assert controller.commands == [("open", {}), ("stop", {})]
+
+
+def test_reservation_exposes_display_operation_to_other_views(module):
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        route = "/api/loona/v1/reservation"
+        controller = module.state.loona_service.controller
+        response = client.post(
+            "/api/loona/v1/blockly/display",
+            headers={"Origin": ORIGIN, "Content-Type": "image/jpeg"},
+            content=b"test payload",
+        )
+        assert response.status_code == 202
+        operation = controller.operations[response.json()["id"]]
+        operation["state"] = "sent"
+        assert client.get(route).json()["displaying"] is True
+        operation["state"] = "completed"
+        assert client.get(route).json()["displaying"] is False
 
 
 def test_two_hosts_get_distinct_controllers(module):
