@@ -38,7 +38,7 @@ class FakeController:
         return {
             "phase": self.phase,
             "mode": 1000 if self.phase == "active" else None,
-            "posture": None,
+            "posture": 50000 if self.phase == "active" else None,
             "busy": False,
             "media": None,
             "events": [],
@@ -317,6 +317,43 @@ def test_program_requires_reservation_and_runs_without_releasing_pilot(module, m
         assert client.get(route + "/program").json()["phase"] == "cancelled"
         assert client.get(route + "/reservation").json()["phase"] == "reserved"
         assert [action for action, _ in controller.commands].count("pose") == 1
+
+
+def test_program_guards_battery_before_actuation(module, monkeypatch):
+    from venom_module_loona import reservation
+
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        controller = module.state.loona_service.controller
+        assert client.post(route + "/reservation", headers=headers).status_code == 202
+        reserved = wait_for_reservation(client, "reserved")
+        plan = {"generation": reserved["generation"], "operator_ready": True,
+                "blocks": ["stop", "battery-check", "posture-check", "right-ear-up", "screen-dim"]}
+
+        def run_plan():
+            assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                result = client.get(route + "/program").json()
+                if result["phase"] != "running":
+                    return result
+                sleep(0.01)
+            pytest.fail("Program did not finish")
+
+        controller.readings = {"battery": 19, "age_seconds": 1.0}
+        assert run_plan()["phase"] == "failed"
+        assert not any(action in {"pose", "brightness"} for action, _ in controller.commands)
+        controller.readings = {"battery": 80, "age_seconds": 31.0}
+        assert run_plan()["phase"] == "failed"
+        assert not any(action in {"pose", "brightness"} for action, _ in controller.commands)
+        controller.readings["age_seconds"] = 1.0
+        assert run_plan()["phase"] == "completed"
+        assert controller.commands[-2:] == [
+            ("pose", {"axis": "right-ear", "position": 1800, "observed_ready": True}),
+            ("brightness", {"level": 10}),
+        ]
 
 
 def test_two_hosts_get_distinct_controllers(module):

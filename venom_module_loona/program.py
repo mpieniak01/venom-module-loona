@@ -10,7 +10,20 @@ from pydantic import BaseModel, Field
 
 from .reservation import LoonaReservation, PilotController
 
-Block = Literal["status", "stop", "frame", "head"]
+Block = Literal[
+    "status", "stop", "frame", "head", "left-ear-up", "right-ear-up",
+    "left-ear-back", "right-ear-back", "screen-dim", "screen-normal",
+    "wait", "battery-check", "posture-check",
+]
+
+POSES = {
+    "head": ("head", 700),
+    "left-ear-up": ("left-ear", 1800),
+    "right-ear-up": ("right-ear", 1800),
+    "left-ear-back": ("left-ear", 1200),
+    "right-ear-back": ("right-ear", 1200),
+}
+BRIGHTNESS_LEVELS = {"screen-dim": 10, "screen-normal": 46}
 
 
 class ProgramInput(BaseModel):
@@ -39,8 +52,8 @@ class LoonaProgram:
             self.check_pilot(pilot, reservation, plan.generation)
             if pilot.status(touch=False)["busy"]:
                 raise ValueError("Poczekaj na zakończenie działania pilota.")
-            if "head" in plan.blocks and (not plan.operator_ready or plan.blocks[0] != "stop"):
-                raise ValueError("Ruch głowy wymaga potwierdzenia gotowości i bloku STOP na początku.")
+            if any(block in POSES for block in plan.blocks) and (not plan.operator_ready or plan.blocks[0] != "stop"):
+                raise ValueError("Ruch głowy lub uszu wymaga potwierdzenia gotowości i bloku STOP na początku.")
             self.steps = [{"block": block, "state": "pending", "detail": ""} for block in plan.blocks]
             self.phase = "running"
             self.task = asyncio.create_task(self.run(pilot, reservation, plan))
@@ -90,8 +103,11 @@ class LoonaProgram:
                     block = step["block"]
                     if block == "stop":
                         operation = pilot.submit("stop", {})
-                    elif block == "head":
-                        operation = pilot.submit("pose", {"axis": "head", "position": 700, "observed_ready": True})
+                    elif block in POSES:
+                        axis, position = POSES[block]
+                        operation = pilot.submit("pose", {"axis": axis, "position": position, "observed_ready": True})
+                    elif block in BRIGHTNESS_LEVELS:
+                        operation = pilot.submit("brightness", {"level": BRIGHTNESS_LEVELS[block]})
                     else:
                         operation = None
 
@@ -100,6 +116,27 @@ class LoonaProgram:
                     battery = readings.get("battery")
                     age = readings.get("age_seconds")
                     detail = f"Tryb 1000, bateria {battery if battery is not None else 'brak danych'}%, wiek odczytu {age:.1f} s." if isinstance(age, (int, float)) and battery is not None else "Tryb 1000. Brak odczytu baterii."
+                elif block == "battery-check":
+                    readings = status.get("readings") or {}
+                    battery = readings.get("battery")
+                    age = readings.get("age_seconds")
+                    if not isinstance(battery, int) or not isinstance(age, (int, float)) or not 0 <= age <= 30:
+                        raise ValueError("Brak aktualnego odczytu baterii (maks. 30 s).")
+                    if battery < 20:
+                        raise ValueError(f"Bateria {battery}% jest poniżej progu 20%.")
+                    detail = f"Bateria {battery}% spełnia próg 20%. Wiek odczytu {age:.1f} s."
+                elif block == "posture-check":
+                    posture = status.get("posture")
+                    if posture != 50000:
+                        raise ValueError("Loona nie zgłasza normalnej postawy.")
+                    detail = "Loona zgłasza normalną postawę (50000)."
+                elif block == "wait":
+                    deadline = monotonic() + 2
+                    while monotonic() < deadline:
+                        await asyncio.sleep(0.1)
+                        with self.lock:
+                            check()
+                    detail = "Odczekano 2 s."
                 elif block == "frame":
                     started = monotonic()
                     while True:
@@ -119,7 +156,10 @@ class LoonaProgram:
                         with self.lock:
                             check()
                             result = pilot.operation(operation["id"]) if operation else None
-                        if result and result["state"] == "completed":
+                        if result and (
+                            result["state"] == "completed" or
+                            (block in BRIGHTNESS_LEVELS and result["state"] == "confirmed")
+                        ):
                             detail = result.get("detail") or "Sterownik zakończył polecenie."
                             break
                         if result and result["state"] in {"cancelled", "failed"}:
