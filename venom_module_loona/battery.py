@@ -1,0 +1,48 @@
+"""Track battery freshness independently of the SDK's shared telemetry clock."""
+
+from functools import partial
+from time import monotonic
+
+from loona_robot import LoonaController, protocol
+from loona_robot.controller import Pilot
+from loona_robot.transport import Reader
+
+
+class BatteryReader(Reader):
+    battery_at: float | None = None
+
+    def open_reader(self, stream):
+        self.battery_at = None
+        super().open_reader(stream)
+
+    def _record_telemetry(self, frame):
+        super()._record_telemetry(frame)
+        if (
+            frame.command == protocol.COMM_BATTERY
+            and len(frame.body) >= 2
+            and int.from_bytes(frame.body[:2], "little") <= 100
+        ):
+            self.battery_at = monotonic()
+
+
+class BatteryPilot(Pilot):
+    def update_readings(self, robot, *, received=False):
+        super().update_readings(robot, received=received)
+        if self.readings is not None:
+            self.readings = {**self.readings, "battery_sample_at": robot.battery_at}
+
+    def status(self, *, touch=True):
+        status = super().status(touch=touch)
+        readings = status["readings"]
+        if readings is not None:
+            sample_at = readings.pop("battery_sample_at", None)
+            readings["battery_age_seconds"] = (
+                max(0.0, monotonic() - sample_at) if sample_at is not None else None
+            )
+        return status
+
+
+class ProgramController(LoonaController):
+    def make_pilot(self, host, pin, profile):
+        reader = partial(BatteryReader, fingerprint=pin, tls=self.tls)
+        return BatteryPilot(host, reader_factory=reader, profile=profile)

@@ -38,7 +38,7 @@ class FakeController:
         return {
             "phase": self.phase,
             "mode": 1000 if self.phase == "active" else None,
-            "posture": None,
+            "posture": 50000 if self.phase == "active" else None,
             "busy": False,
             "media": None,
             "events": [],
@@ -81,7 +81,7 @@ def module(monkeypatch, tmp_path):
     config_file = tmp_path / "loona.local.toml"
     config_file.write_text("", encoding="utf-8")
     monkeypatch.setenv("LOONA_CONFIG_PATH", str(config_file))
-    monkeypatch.setattr(service, "LoonaController", FakeController)
+    monkeypatch.setattr(service, "ProgramController", FakeController)
     app = FastAPI()
     app.include_router(routes.router)
     return app
@@ -281,6 +281,81 @@ def test_reservation_exposes_display_operation_to_other_views(module):
         assert client.get(route).json()["displaying"] is False
 
 
+def test_program_requires_reservation_and_runs_without_releasing_pilot(module, monkeypatch):
+    from venom_module_loona import reservation
+
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        plan = {"generation": 1, "operator_ready": True, "blocks": ["stop", "status", "head"]}
+        assert client.post(route + "/program", json=plan, headers=headers).status_code == 409
+        assert client.post(route + "/reservation", headers=headers).status_code == 202
+        reserved = wait_for_reservation(client, "reserved")
+        plan["generation"] = reserved["generation"]
+        assert client.post(route + "/program", json={**plan, "operator_ready": False}, headers=headers).status_code == 409
+        assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
+        deadline = monotonic() + 2
+        while monotonic() < deadline:
+            run = client.get(route + "/program").json()
+            if run["phase"] != "running":
+                break
+            sleep(0.01)
+        assert run["phase"] == "completed"
+        assert [step["state"] for step in run["steps"]] == ["completed"] * 3
+        assert client.get(route + "/reservation").json()["phase"] == "reserved"
+        controller = module.state.loona_service.controller
+        assert [action for action, _ in controller.commands] == ["open", "stop", "stop", "pose"]
+
+        assert client.post(route + "/program", json={**plan, "blocks": ["stop", "frame", "head"]}, headers=headers).status_code == 202
+        assert client.get(route + "/reservation").json()["program_running"] is True
+        assert client.delete(route + "/reservation", params={"generation": plan["generation"]}, headers=headers).status_code == 409
+        assert client.post(
+            route + "/pose", json={"axis": "head", "position": 700, "operator_ready": True}, headers=headers
+        ).status_code == 409
+        assert client.post(route + "/stop", headers=headers).status_code == 202
+        assert client.get(route + "/program").json()["phase"] == "cancelled"
+        assert client.get(route + "/reservation").json()["phase"] == "reserved"
+        assert [action for action, _ in controller.commands].count("pose") == 1
+
+
+def test_program_guards_battery_before_actuation(module, monkeypatch):
+    from venom_module_loona import reservation
+
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        controller = module.state.loona_service.controller
+        assert client.post(route + "/reservation", headers=headers).status_code == 202
+        reserved = wait_for_reservation(client, "reserved")
+        plan = {"generation": reserved["generation"], "operator_ready": True,
+                "blocks": ["stop", "battery-check", "posture-check", "right-ear-up", "screen-dim"]}
+
+        def run_plan():
+            assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                result = client.get(route + "/program").json()
+                if result["phase"] != "running":
+                    return result
+                sleep(0.01)
+            pytest.fail("Program did not finish")
+
+        controller.readings = {"battery": 19, "age_seconds": 1.0, "battery_age_seconds": 1.0}
+        assert run_plan()["phase"] == "failed"
+        assert not any(action in {"pose", "brightness"} for action, _ in controller.commands)
+        controller.readings = {"battery": 80, "age_seconds": 1.0, "battery_age_seconds": 31.0}
+        assert run_plan()["phase"] == "failed"
+        assert not any(action in {"pose", "brightness"} for action, _ in controller.commands)
+        controller.readings["battery_age_seconds"] = 1.0
+        assert run_plan()["phase"] == "completed"
+        assert controller.commands[-2:] == [
+            ("pose", {"axis": "right-ear", "position": 1800, "observed_ready": True}),
+            ("brightness", {"level": 10}),
+        ]
+
+
 def test_two_hosts_get_distinct_controllers(module):
     second = FastAPI()
     second.include_router(routes.router)
@@ -296,3 +371,30 @@ def test_two_hosts_get_distinct_controllers(module):
         assert first.get("/api/loona/v1/status").status_code == 200
         assert first_controller.touch_calls == [False, False]
         assert second_controller.touch_calls == [False]
+
+
+def test_other_telemetry_does_not_refresh_battery(monkeypatch):
+    from types import SimpleNamespace
+
+    from loona_robot import protocol
+    from venom_module_loona import battery
+
+    now = 0.0
+    monkeypatch.setattr(battery, "monotonic", lambda: now)
+    controller = battery.BatteryPilot("loona.local")
+    reader = battery.BatteryReader("loona.local")
+    battery_frame = SimpleNamespace(command=protocol.COMM_BATTERY, body=b"\x50\x00")
+
+    reader._record_telemetry(battery_frame)
+    controller.update_readings(reader, received=True)
+    now = 31.0
+    reader._record_telemetry(SimpleNamespace(command=protocol.SYSTEM_SETTING, body=b""))
+    controller.update_readings(reader, received=True)
+    readings = controller.status(touch=False)["readings"]
+    assert readings["age_seconds"] < 1
+    assert readings["battery_age_seconds"] == 31.0
+    assert "battery_sample_at" not in readings
+
+    reader._record_telemetry(battery_frame)
+    controller.update_readings(reader, received=True)
+    assert controller.status(touch=False)["readings"]["battery_age_seconds"] == 0.0

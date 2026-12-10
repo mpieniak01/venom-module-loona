@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/lib/i18n";
 import { ControlSlider } from "./components/control-slider";
 import { LoonaMedia } from "./components/loona-media";
+import { LoonaProgramming } from "./components/loona-programming";
 import type { LoonaPoseAxis, LoonaStatus } from "./lib/loona-api";
 import { displayUpload } from "./lib/loona-api";
 import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
@@ -209,6 +210,8 @@ function LoonaPilot() {
     displaying, previewRecoveryPending, resumePreview,
   } = useLoona(labels);
   const [readyFor, setReadyFor] = useState<number | null>(null);
+  const [programming, setProgramming] = useState(false);
+  const tabNames = { pl: ["Pilot", "Programowanie"], en: ["Pilot", "Programming"], de: ["Pilot", "Programmierung"] }[language];
   const [selectedShow, setSelectedShow] = useState<number>();
   const [displayFile, setDisplayFile] = useState<File>();
   const [displayFailed, setDisplayFailed] = useState(false);
@@ -216,14 +219,14 @@ function LoonaPilot() {
   const phase = status?.phase;
   const canOpen = connected && configured === true && phase === "idle" && !busy &&
     (reservation?.phase === "available" || reservation?.phase === "lost");
-  const canClose = connected && !busy && (reservation?.phase === "reserved" || reservation?.phase === "reserving" ||
+  const canClose = connected && !busy && !reservation?.program_running && (reservation?.phase === "reserved" || reservation?.phase === "reserving" ||
     (ownsSession && phase !== "idle" && phase !== "reading"));
   const canStop = connected && Boolean(phase && phase !== "idle" && phase !== "reading");
   const pilotActive = connected && reservation?.phase === "reserved" && phase === "active" && status?.mode === 1000;
-  const ready = pilotActive && readyFor === reservation.generation;
+  const ready = pilotActive && !reservation.program_running && readyFor === reservation.generation;
   const folded = status?.posture === 40000;
   const canAct = pilotActive && ready && !busy;
-  const canDisplay = pilotActive && !busy && !status?.busy;
+  const canDisplay = pilotActive && !reservation.program_running && !busy && !status?.busy;
   const showNumber = capabilities?.shows.find(number => number === selectedShow) ?? capabilities?.shows[0];
   const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy;
   const connectionText = loading ? labels.loading : configured === false ? labels.notConfigured :
@@ -281,12 +284,22 @@ function LoonaPilot() {
         </div>
       </header>
 
+      <nav className="flex gap-2" aria-label={labels.title}>
+        {tabNames.map((name, index) => <Button key={name} size="sm" variant={programming === Boolean(index) ? "secondary" : "ghost"}
+          aria-pressed={programming === Boolean(index)} onClick={() => { setReadyFor(null); setProgramming(Boolean(index)); }}>
+          {name}
+        </Button>)}
+      </nav>
       <div className={styles.grid}>
         <div className={styles.stack}>
-          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} language={language} /></section>
+          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} language={language} videoOnly={programming} /></section>
           <Telemetry status={status} language={language} labels={labels} />
         </div>
-        <div className={styles.stack}>
+        <section className={styles.panel} hidden={!programming}>
+          <LoonaProgramming language={language} active={programming}
+            generation={pilotActive ? reservation.generation : undefined} />
+        </section>
+        {!programming && <div className={styles.stack}>
           <Panel title={labels.controls} action={
             <Badge className={styles.pill} tone={canAct ? "success" : "neutral"}>
               {status?.drive_state === "moving" ? labels.moving :
@@ -294,7 +307,7 @@ function LoonaPilot() {
             </Badge>
           }>
             <label className={styles.ready}>
-              <input type="checkbox" checked={ready} onChange={event => setReadyFor(event.target.checked ? reservation?.generation ?? null : null)} />
+              <input type="checkbox" checked={ready} disabled={reservation?.program_running} onChange={event => setReadyFor(event.target.checked ? reservation?.generation ?? null : null)} />
               <span>{labels.ready}</span>
             </label>
             <div className={styles.pad} role="group" aria-label={labels.directions}>
@@ -322,7 +335,7 @@ function LoonaPilot() {
                 })}
                 {capabilities.brightness && (
                   <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
-                    confirmed={status?.readings?.brightness ?? null} disabled={!pilotActive} busy={busy} className={styles.range}
+                    confirmed={status?.readings?.brightness ?? null} disabled={!pilotActive || reservation?.program_running === true} busy={busy} className={styles.range}
                     submit={setBrightness} />
                 )}
               </div>
@@ -384,7 +397,7 @@ function LoonaPilot() {
               </Button>
             </div>
           </Panel>
-        </div>
+        </div>}
       </div>
       <Journal labels={labels} language={language} events={status?.events ?? []}
         disabled={!connected || configured !== true || busy} addNote={addNote} />

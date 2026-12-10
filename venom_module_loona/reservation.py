@@ -24,6 +24,7 @@ class ReservationState(BaseModel):
     reason: str | None = None
     generation: int = 0
     displaying: bool = False
+    program_running: bool = False
 
 
 class PilotController(Protocol):

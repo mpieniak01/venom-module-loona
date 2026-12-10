@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 from fastapi import FastAPI
 from loona_robot import LoonaController
 
+from .battery import ProgramController
 from .config import config_path
+from .program import LoonaProgram
 from .reservation import LoonaReservation
 
 STATE_NAME = "loona_service"
@@ -23,6 +25,7 @@ class LoonaService:
     reason: str = "device_not_configured"
     reservation: LoonaReservation = field(default_factory=LoonaReservation)
     display_operation_id: str | None = None
+    program: LoonaProgram = field(default_factory=LoonaProgram)
 
     @classmethod
     def load(cls) -> LoonaService:
@@ -32,7 +35,7 @@ class LoonaService:
                 return cls()
             if not path.is_file():
                 raise ValueError("The Loona configuration file does not exist.")
-            controller = LoonaController(path)
+            controller = ProgramController(path)
             if not controller.info()["configured"]:
                 return cls(controller)
         except (OSError, ValueError):
@@ -48,6 +51,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         try:
+            await service.program.close()
             await service.reservation.close()
             if service.controller is not None:
                 await asyncio.to_thread(service.controller.close, timeout=1.5)

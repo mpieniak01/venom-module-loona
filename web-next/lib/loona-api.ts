@@ -11,6 +11,7 @@ export interface LoonaReservation {
   reason: string | null;
   generation: number;
   displaying?: boolean;
+  program_running?: boolean;
 }
 export type LoonaOperationState = "queued" | "sent" | "confirmed" | "completed" | "cancelled" | "failed";
 
