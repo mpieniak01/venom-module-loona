@@ -295,9 +295,11 @@ function LoonaPilot() {
           <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} language={language} videoOnly={programming} /></section>
           <Telemetry status={status} language={language} labels={labels} />
         </div>
-        {programming ? <section className={styles.panel}>
-          <LoonaProgramming language={language} generation={pilotActive ? reservation.generation : undefined} />
-        </section> : <div className={styles.stack}>
+        <section className={styles.panel} hidden={!programming}>
+          <LoonaProgramming language={language} active={programming}
+            generation={pilotActive ? reservation.generation : undefined} />
+        </section>
+        {!programming && <div className={styles.stack}>
           <Panel title={labels.controls} action={
             <Badge className={styles.pill} tone={canAct ? "success" : "neutral"}>
               {status?.drive_state === "moving" ? labels.moving :

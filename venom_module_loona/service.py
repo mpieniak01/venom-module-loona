@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from fastapi import FastAPI
 from loona_robot import LoonaController
 
+from .battery import ProgramController
 from .config import config_path
 from .program import LoonaProgram
 from .reservation import LoonaReservation
@@ -34,7 +35,7 @@ class LoonaService:
                 return cls()
             if not path.is_file():
                 raise ValueError("The Loona configuration file does not exist.")
-            controller = LoonaController(path)
+            controller = ProgramController(path)
             if not controller.info()["configured"]:
                 return cls(controller)
         except (OSError, ValueError):

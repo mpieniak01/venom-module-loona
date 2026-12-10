@@ -114,12 +114,12 @@ class LoonaProgram:
                 if block == "status":
                     readings = status.get("readings") or {}
                     battery = readings.get("battery")
-                    age = readings.get("age_seconds")
+                    age = readings.get("battery_age_seconds")
                     detail = f"Tryb 1000, bateria {battery if battery is not None else 'brak danych'}%, wiek odczytu {age:.1f} s." if isinstance(age, (int, float)) and battery is not None else "Tryb 1000. Brak odczytu baterii."
                 elif block == "battery-check":
                     readings = status.get("readings") or {}
                     battery = readings.get("battery")
-                    age = readings.get("age_seconds")
+                    age = readings.get("battery_age_seconds")
                     if not isinstance(battery, int) or not isinstance(age, (int, float)) or not 0 <= age <= 30:
                         raise ValueError("Brak aktualnego odczytu baterii (maks. 30 s).")
                     if battery < 20:

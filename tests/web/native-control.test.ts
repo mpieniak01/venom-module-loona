@@ -359,3 +359,60 @@ test("programming requires operator confirmation and shows feedback from the ser
   fireEvent.click(start);
   assert.ok(await screen.findByText(/Odebrano świeżą klatkę/));
 });
+
+
+test("programming keeps edits when returning to the tab and ignores a GET from before start", async (context) => {
+  let reads = 0;
+  let finishOldRead!: (value: Response) => void;
+  const oldRead = new Promise<Response>(resolve => { finishOldRead = resolve; });
+  mockTransport(context, (path, method, init) => {
+    if (path !== "/program") return;
+    if (method === "GET") {
+      reads += 1;
+      return reads === 2 ? oldRead : json({ phase: "idle", steps: [] });
+    }
+    assert.equal(JSON.parse(String(init?.body)).blocks.length, 6);
+    return json({ phase: "running", steps: [] }, 202);
+  });
+  const props = { language: "pl", generation: 7 } as const;
+  const view = render(createElement(LoonaProgramming, props));
+  fireEvent.click(await screen.findByRole("button", { name: "Dodaj blok", exact: true }));
+  assert.ok(screen.getByText("6. Odczytaj stan"));
+  fireEvent.click(screen.getByRole("checkbox"));
+  view.rerender(createElement(LoonaProgramming, { ...props, active: false }));
+  view.rerender(createElement(LoonaProgramming, props));
+  assert.ok(screen.getByText("6. Odczytaj stan"));
+  assert.equal((screen.getByRole("checkbox") as HTMLInputElement).checked, false);
+
+  await waitFor(() => assert.equal(reads, 2));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Uruchom program" }));
+  await screen.findByText("W toku");
+  await act(async () => { finishOldRead(json({ phase: "idle", steps: [] })); });
+  assert.equal(screen.getByRole("status").textContent, "W toku");
+});
+
+test("successful polling clears a read error and preserves the last submission error", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  let reads = 0;
+  mockTransport(context, (path, method) => {
+    if (path !== "/program") return;
+    if (method !== "GET") return json({ detail: "Odmowa programu z testu." }, 409);
+    reads += 1;
+    return reads === 2 ? json({}, 503) : json({ phase: "idle", steps: [] });
+  });
+  await act(async () => {
+    render(createElement(LoonaProgramming, { language: "pl", generation: 7 }));
+  });
+  fireEvent.click(screen.getByRole("checkbox"));
+  const start = screen.getByRole("button", { name: "Uruchom program" }) as HTMLButtonElement;
+  assert.equal(start.disabled, false);
+  await act(async () => { fireEvent.click(start); });
+  assert.ok(screen.getByText("Odmowa programu z testu."));
+
+  await act(async () => { context.mock.timers.tick(500); });
+  assert.ok(screen.getByText("Nie udało się odczytać programu."));
+  await act(async () => { context.mock.timers.tick(500); });
+  assert.equal(screen.queryByText("Nie udało się odczytać programu."), null);
+  assert.ok(screen.getByText("Odmowa programu z testu."));
+});

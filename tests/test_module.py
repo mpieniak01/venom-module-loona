@@ -81,7 +81,7 @@ def module(monkeypatch, tmp_path):
     config_file = tmp_path / "loona.local.toml"
     config_file.write_text("", encoding="utf-8")
     monkeypatch.setenv("LOONA_CONFIG_PATH", str(config_file))
-    monkeypatch.setattr(service, "LoonaController", FakeController)
+    monkeypatch.setattr(service, "ProgramController", FakeController)
     app = FastAPI()
     app.include_router(routes.router)
     return app
@@ -342,13 +342,13 @@ def test_program_guards_battery_before_actuation(module, monkeypatch):
                 sleep(0.01)
             pytest.fail("Program did not finish")
 
-        controller.readings = {"battery": 19, "age_seconds": 1.0}
+        controller.readings = {"battery": 19, "age_seconds": 1.0, "battery_age_seconds": 1.0}
         assert run_plan()["phase"] == "failed"
         assert not any(action in {"pose", "brightness"} for action, _ in controller.commands)
-        controller.readings = {"battery": 80, "age_seconds": 31.0}
+        controller.readings = {"battery": 80, "age_seconds": 1.0, "battery_age_seconds": 31.0}
         assert run_plan()["phase"] == "failed"
         assert not any(action in {"pose", "brightness"} for action, _ in controller.commands)
-        controller.readings["age_seconds"] = 1.0
+        controller.readings["battery_age_seconds"] = 1.0
         assert run_plan()["phase"] == "completed"
         assert controller.commands[-2:] == [
             ("pose", {"axis": "right-ear", "position": 1800, "observed_ready": True}),
@@ -371,3 +371,30 @@ def test_two_hosts_get_distinct_controllers(module):
         assert first.get("/api/loona/v1/status").status_code == 200
         assert first_controller.touch_calls == [False, False]
         assert second_controller.touch_calls == [False]
+
+
+def test_other_telemetry_does_not_refresh_battery(monkeypatch):
+    from types import SimpleNamespace
+
+    from loona_robot import protocol
+    from venom_module_loona import battery
+
+    now = 0.0
+    monkeypatch.setattr(battery, "monotonic", lambda: now)
+    controller = battery.BatteryPilot("loona.local")
+    reader = battery.BatteryReader("loona.local")
+    battery_frame = SimpleNamespace(command=protocol.COMM_BATTERY, body=b"\x50\x00")
+
+    reader._record_telemetry(battery_frame)
+    controller.update_readings(reader, received=True)
+    now = 31.0
+    reader._record_telemetry(SimpleNamespace(command=protocol.SYSTEM_SETTING, body=b""))
+    controller.update_readings(reader, received=True)
+    readings = controller.status(touch=False)["readings"]
+    assert readings["age_seconds"] < 1
+    assert readings["battery_age_seconds"] == 31.0
+    assert "battery_sample_at" not in readings
+
+    reader._record_telemetry(battery_frame)
+    controller.update_readings(reader, received=True)
+    assert controller.status(touch=False)["readings"]["battery_age_seconds"] == 0.0

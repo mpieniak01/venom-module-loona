@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { loonaRequest } from "../lib/loona-api";
 
@@ -19,7 +19,7 @@ const example: Block[] = ["stop", "battery-check", "posture-check", "left-ear-up
 const copy = {
   pl: { title: "Program testowy", add: "Dodaj blok", remove: "Usuń", up: "W górę", down: "W dół", run: "Uruchom program",
     example: "Wczytaj próbę uszu", ready: "Potwierdzam, że głowa i uszy Loony mają wolne miejsce.", hint: "Zarezerwuj Loonę i uruchom podgląd przed próbą z klatkami. STOP przerywa program.",
-    log: "Dziennik programu", error: "Nie udało się odczytać programu.", state: { idle: "Gotowy", running: "W toku", completed: "Zakończony", cancelled: "Przerwany", failed: "Błąd", pending: "Oczekuje" },
+    log: "Dziennik programu", error: "Nie udało się odczytać programu.", startError: "Nie udało się uruchomić programu.", state: { idle: "Gotowy", running: "W toku", completed: "Zakończony", cancelled: "Przerwany", failed: "Błąd", pending: "Oczekuje" },
     blocks: { stop: "STOP", status: "Odczytaj stan", frame: "Czekaj na świeżą klatkę", head: "Ustaw głowę na 700",
       "left-ear-up": "Unieś lewe ucho", "right-ear-up": "Unieś prawe ucho",
       "left-ear-back": "Połóż lewe ucho do tyłu", "right-ear-back": "Połóż prawe ucho do tyłu",
@@ -27,7 +27,7 @@ const copy = {
       wait: "Odczekaj 2 s", "battery-check": "Wymagaj baterii ≥ 20%", "posture-check": "Wymagaj normalnej postawy" } },
   en: { title: "Test program", add: "Add block", remove: "Remove", up: "Move up", down: "Move down", run: "Run program",
     example: "Load ear test", ready: "I confirm the head and ears have room to move.", hint: "Reserve Loona and open the preview before testing frames. STOP cancels the program.",
-    log: "Program log", error: "Could not read the program.", state: { idle: "Ready", running: "Running", completed: "Completed", cancelled: "Cancelled", failed: "Failed", pending: "Pending" },
+    log: "Program log", error: "Could not read the program.", startError: "Could not start the program.", state: { idle: "Ready", running: "Running", completed: "Completed", cancelled: "Cancelled", failed: "Failed", pending: "Pending" },
     blocks: { stop: "STOP", status: "Read status", frame: "Wait for a fresh frame", head: "Set head to 700",
       "left-ear-up": "Raise left ear", "right-ear-up": "Raise right ear",
       "left-ear-back": "Set left ear back", "right-ear-back": "Set right ear back",
@@ -35,7 +35,7 @@ const copy = {
       wait: "Wait 2 s", "battery-check": "Require battery ≥ 20%", "posture-check": "Require normal posture" } },
   de: { title: "Testprogramm", add: "Block hinzufügen", remove: "Entfernen", up: "Nach oben", down: "Nach unten", run: "Programm starten",
     example: "Ohrtest laden", ready: "Ich bestätige, dass sich Loonas Kopf und Ohren frei bewegen können.", hint: "Reserviere Loona und öffne die Vorschau vor dem Bildtest. STOPP bricht das Programm ab.",
-    log: "Programmprotokoll", error: "Programm konnte nicht gelesen werden.", state: { idle: "Bereit", running: "Läuft", completed: "Abgeschlossen", cancelled: "Abgebrochen", failed: "Fehler", pending: "Wartet" },
+    log: "Programmprotokoll", error: "Programm konnte nicht gelesen werden.", startError: "Das Programm konnte nicht gestartet werden.", state: { idle: "Bereit", running: "Läuft", completed: "Abgeschlossen", cancelled: "Abgebrochen", failed: "Fehler", pending: "Wartet" },
     blocks: { stop: "STOPP", status: "Status lesen", frame: "Auf ein neues Bild warten", head: "Kopf auf 700 stellen",
       "left-ear-up": "Linkes Ohr heben", "right-ear-up": "Rechtes Ohr heben",
       "left-ear-back": "Linkes Ohr nach hinten legen", "right-ear-back": "Rechtes Ohr nach hinten legen",
@@ -43,7 +43,9 @@ const copy = {
       wait: "2 s warten", "battery-check": "Akku ≥ 20 % voraussetzen", "posture-check": "Normale Haltung voraussetzen" } },
 } as const;
 
-export function LoonaProgramming({ language, generation }: { language: Language; generation?: number }) {
+export function LoonaProgramming({ language, generation, active = true }: {
+  language: Language; generation?: number; active?: boolean;
+}) {
   const t = copy[language];
   const [plan, setPlan] = useState<Block[]>(["stop", "status", "frame", "head", "frame"]);
   const [selected, setSelected] = useState<Block>("status");
@@ -51,19 +53,29 @@ export function LoonaProgramming({ language, generation }: { language: Language;
   const ready = generation !== undefined && readyFor === generation;
   const [run, setRun] = useState<Run>();
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string>();
+  const [readError, setReadError] = useState(false);
+  const [startError, setStartError] = useState<string>();
+  const startVersion = useRef(0);
+  const starting = useRef(false);
   const running = sending || run?.phase === "running";
   const movesParts = plan.some(block => poseBlocks.has(block));
 
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
+      const version = startVersion.current;
+      const isCurrent = () => !controller.signal.aborted && version === startVersion.current;
       try {
+        if (starting.current) return;
         const updated = await loonaRequest<Run>("/program", { signal: controller.signal });
-        setRun(updated);
+        if (isCurrent()) {
+          setRun(updated);
+          setReadError(false);
+        }
       } catch {
-        if (!controller.signal.aborted) setError(t.error);
+        if (isCurrent()) setReadError(true);
       } finally {
         if (!controller.signal.aborted) timer = setTimeout(() => void read(), 500);
       }
@@ -72,19 +84,24 @@ export function LoonaProgramming({ language, generation }: { language: Language;
     return () => {
       controller.abort();
       clearTimeout(timer);
+      setReadyFor(undefined);
     };
-  }, [t.error]);
+  }, [active]);
 
   async function start() {
+    if (starting.current) return;
+    starting.current = true;
+    startVersion.current += 1;
     setSending(true);
-    setError(undefined);
+    setStartError(undefined);
     try {
       setRun(await loonaRequest<Run>("/program", {
         method: "POST", body: { blocks: plan, generation, operator_ready: ready },
       }));
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : t.error);
+      setStartError(problem instanceof Error ? problem.message : t.startError);
     } finally {
+      starting.current = false;
       setSending(false);
       setReadyFor(undefined);
     }
@@ -130,7 +147,8 @@ export function LoonaProgramming({ language, generation }: { language: Language;
       onChange={event => setReadyFor(event.target.checked ? generation : undefined)} />{t.ready}</label>}
     <Button size="sm" disabled={generation === undefined || !run || running || !plan.length || (movesParts && (!ready || plan[0] !== "stop"))}
       onClick={() => void start()}>{t.run}</Button>
-    {error && <p role="alert" className="text-sm text-theme-secondary">{error}</p>}
+    {readError && <p role="alert" className="text-sm text-theme-secondary">{t.error}</p>}
+    {startError && <p role="alert" className="text-sm text-theme-secondary">{startError}</p>}
     <section aria-label={t.log} className="space-y-2">
       <h3 className="font-medium">{t.log}</h3>
       <p role="status">{stateLabel(run?.phase ?? "idle")}</p>
