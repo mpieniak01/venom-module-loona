@@ -281,6 +281,44 @@ def test_reservation_exposes_display_operation_to_other_views(module):
         assert client.get(route).json()["displaying"] is False
 
 
+def test_program_requires_reservation_and_runs_without_releasing_pilot(module, monkeypatch):
+    from venom_module_loona import reservation
+
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        plan = {"generation": 1, "operator_ready": True, "blocks": ["stop", "status", "head"]}
+        assert client.post(route + "/program", json=plan, headers=headers).status_code == 409
+        assert client.post(route + "/reservation", headers=headers).status_code == 202
+        reserved = wait_for_reservation(client, "reserved")
+        plan["generation"] = reserved["generation"]
+        assert client.post(route + "/program", json={**plan, "operator_ready": False}, headers=headers).status_code == 409
+        assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
+        deadline = monotonic() + 2
+        while monotonic() < deadline:
+            run = client.get(route + "/program").json()
+            if run["phase"] != "running":
+                break
+            sleep(0.01)
+        assert run["phase"] == "completed"
+        assert [step["state"] for step in run["steps"]] == ["completed"] * 3
+        assert client.get(route + "/reservation").json()["phase"] == "reserved"
+        controller = module.state.loona_service.controller
+        assert [action for action, _ in controller.commands] == ["open", "stop", "stop", "pose"]
+
+        assert client.post(route + "/program", json={**plan, "blocks": ["stop", "frame", "head"]}, headers=headers).status_code == 202
+        assert client.get(route + "/reservation").json()["program_running"] is True
+        assert client.delete(route + "/reservation", params={"generation": plan["generation"]}, headers=headers).status_code == 409
+        assert client.post(
+            route + "/pose", json={"axis": "head", "position": 700, "operator_ready": True}, headers=headers
+        ).status_code == 409
+        assert client.post(route + "/stop", headers=headers).status_code == 202
+        assert client.get(route + "/program").json()["phase"] == "cancelled"
+        assert client.get(route + "/reservation").json()["phase"] == "reserved"
+        assert [action for action, _ in controller.commands].count("pose") == 1
+
+
 def test_two_hosts_get_distinct_controllers(module):
     second = FastAPI()
     second.include_router(routes.router)

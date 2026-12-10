@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, test, type TestContext } from "node:test";
 
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+
+import { LoonaProgramming } from "../../web-next/components/loona-programming";
 
 import {
   LOONA_API_PREFIX,
@@ -333,3 +336,26 @@ for (const scenario of ["restore", "existing", "status-retry", "stop-during-retr
     assert.equal(calls.filter(call => call === "POST /blockly/display").length, 1);
   });
 }
+
+test("programming requires operator confirmation and shows feedback from the server", async (context) => {
+  mockTransport(context, (path, method, init) => {
+    if (path !== "/program") return;
+    if (method === "GET") return json({ phase: "idle", steps: [] });
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      blocks: ["stop", "status", "frame", "head", "frame"], generation: 7, operator_ready: true,
+    });
+    return json({
+      phase: "completed", steps: [{ block: "frame", state: "completed", detail: "Odebrano świeżą klatkę." }],
+    }, 202);
+  });
+  const view = render(createElement(LoonaProgramming, { language: "pl", generation: 7 }));
+  const start = await screen.findByRole("button", { name: "Uruchom program" });
+  assert.equal((start as HTMLButtonElement).disabled, true);
+  fireEvent.click(screen.getByRole("checkbox"));
+  assert.equal((start as HTMLButtonElement).disabled, false);
+  view.rerender(createElement(LoonaProgramming, { language: "pl", generation: 8 }));
+  assert.equal((start as HTMLButtonElement).disabled, true);
+  view.rerender(createElement(LoonaProgramming, { language: "pl", generation: 7 }));
+  fireEvent.click(start);
+  assert.ok(await screen.findByText(/Odebrano świeżą klatkę/));
+});

@@ -1,0 +1,120 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { loonaRequest } from "../lib/loona-api";
+
+const blocks = ["stop", "status", "frame", "head"] as const;
+type Block = typeof blocks[number];
+type Run = { phase: string; steps: { block: Block; state: string; detail: string }[] };
+type Language = "pl" | "en" | "de";
+
+const copy = {
+  pl: { title: "Program testowy", add: "Dodaj blok", remove: "Usuń", up: "W górę", down: "W dół", run: "Uruchom program",
+    ready: "Potwierdzam, że głowa Loony ma wolne miejsce.", hint: "Zarezerwuj Loonę i uruchom podgląd przed próbą z klatkami. STOP przerywa program.",
+    log: "Dziennik programu", error: "Nie udało się odczytać programu.", state: { idle: "Gotowy", running: "W toku", completed: "Zakończony", cancelled: "Przerwany", failed: "Błąd", pending: "Oczekuje" },
+    blocks: { stop: "STOP", status: "Odczytaj stan", frame: "Czekaj na świeżą klatkę", head: "Ustaw głowę na 700" } },
+  en: { title: "Test program", add: "Add block", remove: "Remove", up: "Move up", down: "Move down", run: "Run program",
+    ready: "I confirm Loona’s head has room to move.", hint: "Reserve Loona and open the preview before testing frames. STOP cancels the program.",
+    log: "Program log", error: "Could not read the program.", state: { idle: "Ready", running: "Running", completed: "Completed", cancelled: "Cancelled", failed: "Failed", pending: "Pending" },
+    blocks: { stop: "STOP", status: "Read status", frame: "Wait for a fresh frame", head: "Set head to 700" } },
+  de: { title: "Testprogramm", add: "Block hinzufügen", remove: "Entfernen", up: "Nach oben", down: "Nach unten", run: "Programm starten",
+    ready: "Ich bestätige, dass sich Loonas Kopf frei bewegen kann.", hint: "Reserviere Loona und öffne die Vorschau vor dem Bildtest. STOPP bricht das Programm ab.",
+    log: "Programmprotokoll", error: "Programm konnte nicht gelesen werden.", state: { idle: "Bereit", running: "Läuft", completed: "Abgeschlossen", cancelled: "Abgebrochen", failed: "Fehler", pending: "Wartet" },
+    blocks: { stop: "STOPP", status: "Status lesen", frame: "Auf ein neues Bild warten", head: "Kopf auf 700 stellen" } },
+} as const;
+
+export function LoonaProgramming({ language, generation }: { language: Language; generation?: number }) {
+  const t = copy[language];
+  const [plan, setPlan] = useState<Block[]>(["stop", "status", "frame", "head", "frame"]);
+  const [selected, setSelected] = useState<Block>("status");
+  const [readyFor, setReadyFor] = useState<number>();
+  const ready = generation !== undefined && readyFor === generation;
+  const [run, setRun] = useState<Run>();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string>();
+  const running = sending || run?.phase === "running";
+  const movesHead = plan.includes("head");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const updated = await loonaRequest<Run>("/program", { signal: controller.signal });
+        setRun(updated);
+      } catch {
+        if (!controller.signal.aborted) setError(t.error);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(() => void read(), 500);
+      }
+    }
+    void read();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [t.error]);
+
+  async function start() {
+    setSending(true);
+    setError(undefined);
+    try {
+      setRun(await loonaRequest<Run>("/program", {
+        method: "POST", body: { blocks: plan, generation, operator_ready: ready },
+      }));
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : t.error);
+    } finally {
+      setSending(false);
+      setReadyFor(undefined);
+    }
+  }
+
+  function reorder(index: number, offset: number) {
+    const updated = [...plan];
+    const [block] = updated.splice(index, 1);
+    updated.splice(index + offset, 0, block);
+    setPlan(updated);
+  }
+
+  function stateLabel(value: string) {
+    return t.state[value as keyof typeof t.state] ?? value;
+  }
+
+  return <section className="space-y-4">
+    <h2 className="font-semibold">{t.title}</h2>
+    <p className="text-sm text-theme-secondary">{t.hint}</p>
+    <ol className="space-y-2">
+      {plan.map((block, index) => <li key={index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-theme p-2">
+        <span>{index + 1}. {t.blocks[block]}</span>
+        <div className="flex gap-1">
+          <Button size="sm" variant="ghost" disabled={running || index === 0} onClick={() => reorder(index, -1)}>{t.up}</Button>
+          <Button size="sm" variant="ghost" disabled={running || index === plan.length - 1} onClick={() => reorder(index, 1)}>{t.down}</Button>
+          <Button size="sm" variant="ghost" disabled={running} onClick={() => setPlan(plan.filter((_, i) => i !== index))}>{t.remove}</Button>
+        </div>
+      </li>)}
+    </ol>
+    <div className="flex flex-wrap items-center gap-2">
+      <select aria-label={t.add} className="rounded border border-theme bg-theme-surface px-2 py-1" value={selected}
+        onChange={event => setSelected(event.target.value as Block)}>
+        {blocks.map(block => <option key={block} value={block}>{t.blocks[block]}</option>)}
+      </select>
+      <Button size="sm" variant="outline" disabled={running || plan.length >= 12} onClick={() => setPlan([...plan, selected])}>{t.add}</Button>
+    </div>
+    {movesHead && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ready} disabled={running}
+      onChange={event => setReadyFor(event.target.checked ? generation : undefined)} />{t.ready}</label>}
+    <Button size="sm" disabled={generation === undefined || !run || running || !plan.length || (movesHead && (!ready || plan[0] !== "stop"))}
+      onClick={() => void start()}>{t.run}</Button>
+    {error && <p role="alert" className="text-sm text-theme-secondary">{error}</p>}
+    <section aria-label={t.log} className="space-y-2">
+      <h3 className="font-medium">{t.log}</h3>
+      <p role="status">{stateLabel(run?.phase ?? "idle")}</p>
+      <ol className="space-y-1 text-sm text-theme-secondary">
+        {run?.steps.map((step, index) => <li key={index}>
+          {index + 1}. {t.blocks[step.block]} · {stateLabel(step.state)}{step.detail && " · " + step.detail}
+        </li>)}
+      </ol>
+    </section>
+  </section>;
+}
