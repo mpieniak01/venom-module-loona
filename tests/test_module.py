@@ -319,6 +319,48 @@ def test_program_requires_reservation_and_runs_without_releasing_pilot(module, m
         assert [action for action, _ in controller.commands].count("pose") == 1
 
 
+@pytest.mark.parametrize("interrupt", ["stop", "reservation-lost"])
+def test_continuous_program_repeats_and_interrupts_without_extra_commands(module, monkeypatch, interrupt):
+    from venom_module_loona import program, reservation
+
+    monkeypatch.setattr(program, "CYCLE_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        controller = module.state.loona_service.controller
+        assert client.post(route + "/reservation", headers=headers).status_code == 202
+        reserved = wait_for_reservation(client, "reserved")
+        plan = {"generation": reserved["generation"], "repeat": True, "blocks": ["stop", "status"]}
+        assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
+        deadline = monotonic() + 2
+        while monotonic() < deadline:
+            run = client.get(route + "/program").json()
+            if run["completed_cycles"] >= 2:
+                break
+            sleep(0.005)
+        assert run["phase"] == "running"
+        assert run["completed_cycles"] >= 2
+
+        if interrupt == "stop":
+            assert client.post(route + "/stop", headers=headers).status_code == 202
+            assert client.get(route + "/reservation").json()["phase"] == "reserved"
+        else:
+            controller.phase = "idle"
+
+        deadline = monotonic() + 2
+        while monotonic() < deadline:
+            stopped = client.get(route + "/program").json()
+            if stopped["phase"] != "running":
+                break
+            sleep(0.005)
+        assert stopped["phase"] == ("cancelled" if interrupt == "stop" else "failed")
+        issued = len(controller.commands)
+        sleep(0.06)
+        assert len(controller.commands) == issued
+        assert client.get(route + "/program").json()["completed_cycles"] == stopped["completed_cycles"]
+
+
 def test_program_guards_battery_before_actuation(module, monkeypatch):
     from venom_module_loona import reservation
 

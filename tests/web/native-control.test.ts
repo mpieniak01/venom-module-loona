@@ -351,7 +351,7 @@ test("programming requires operator confirmation and shows feedback from the ser
   const view = render(createElement(LoonaProgramming, { language: "pl", generation: 7 }));
   const start = await screen.findByRole("button", { name: "Uruchom program" });
   assert.equal((start as HTMLButtonElement).disabled, true);
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Potwierdzam/ }));
   assert.equal((start as HTMLButtonElement).disabled, false);
   view.rerender(createElement(LoonaProgramming, { language: "pl", generation: 8 }));
   assert.equal((start as HTMLButtonElement).disabled, true);
@@ -378,14 +378,14 @@ test("programming keeps edits when returning to the tab and ignores a GET from b
   const view = render(createElement(LoonaProgramming, props));
   fireEvent.click(await screen.findByRole("button", { name: "Dodaj blok", exact: true }));
   assert.ok(screen.getByText("6. Odczytaj stan"));
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Potwierdzam/ }));
   view.rerender(createElement(LoonaProgramming, { ...props, active: false }));
   view.rerender(createElement(LoonaProgramming, props));
   assert.ok(screen.getByText("6. Odczytaj stan"));
-  assert.equal((screen.getByRole("checkbox") as HTMLInputElement).checked, false);
+  assert.equal((screen.getByRole("checkbox", { name: /Potwierdzam/ }) as HTMLInputElement).checked, false);
 
   await waitFor(() => assert.equal(reads, 2));
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Potwierdzam/ }));
   fireEvent.click(screen.getByRole("button", { name: "Uruchom program" }));
   await screen.findByText("W toku");
   await act(async () => { finishOldRead(json({ phase: "idle", steps: [] })); });
@@ -404,7 +404,7 @@ test("successful polling clears a read error and preserves the last submission e
   await act(async () => {
     render(createElement(LoonaProgramming, { language: "pl", generation: 7 }));
   });
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Potwierdzam/ }));
   const start = screen.getByRole("button", { name: "Uruchom program" }) as HTMLButtonElement;
   assert.equal(start.disabled, false);
   await act(async () => { fireEvent.click(start); });
