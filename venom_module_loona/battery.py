@@ -7,6 +7,8 @@ from loona_robot import LoonaController, protocol
 from loona_robot.controller import Pilot
 from loona_robot.transport import Reader
 
+from .discovery import resolve_device_address
+
 
 class BatteryReader(Reader):
     battery_at: float | None = None
@@ -45,4 +47,14 @@ class BatteryPilot(Pilot):
 class ProgramController(LoonaController):
     def make_pilot(self, host, pin, profile):
         reader = partial(BatteryReader, fingerprint=pin, tls=self.tls)
-        return BatteryPilot(host, reader_factory=reader, profile=profile)
+
+        def connect_reader(current_host, **options):
+            address = resolve_device_address(current_host, pin, self.tls["ca"])
+            if address != current_host:
+                with pilot.lock:
+                    pilot.host = address
+                    pilot.log(f"Znaleziono Loonę pod nowym adresem {address}.")
+            return reader(address, **options)
+
+        pilot = BatteryPilot(host, reader_factory=connect_reader, profile=profile)
+        return pilot
