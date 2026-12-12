@@ -2,11 +2,12 @@
 
 import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Download, RefreshCw, Square } from "lucide-react";
+import { Bot, Download, RefreshCw, Square } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/lib/i18n";
 import { ControlSlider } from "./components/control-slider";
+import { DirectionPad } from "./components/direction-pad";
 import { LoonaMedia } from "./components/loona-media";
 import { LoonaProgramming } from "./components/loona-programming";
 import type { LoonaPoseAxis, LoonaStatus } from "./lib/loona-api";
@@ -15,12 +16,14 @@ import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
 import { useLoona } from "./lib/use-loona";
 import styles from "./loona.module.css";
 
-const directions = [
-  ["forward", ArrowUp, styles.forward],
-  ["left", ArrowLeft, styles.left],
-  ["backward", ArrowDown, styles.backward],
-  ["right", ArrowRight, styles.right],
-] as const;
+const directionPadStyles = {
+  pad: styles.pad,
+  arrow: styles.arrow,
+  forward: styles.forward,
+  backward: styles.backward,
+  left: styles.left,
+  right: styles.right,
+};
 
 const poseAxes = ["head", "left-ear", "right-ear"] as const satisfies readonly LoonaPoseAxis[];
 
@@ -286,7 +289,7 @@ function LoonaPilot() {
           <Telemetry status={status} language={language} labels={labels} />
         </div>
         <section className={styles.panel} hidden={!programming}>
-          <LoonaProgramming language={language} active={programming}
+          <LoonaProgramming language={language} active={programming} directionPadStyles={directionPadStyles}
             generation={pilotActive ? reservation.generation : undefined} />
         </section>
         {!programming && <div className={styles.stack}>
@@ -296,16 +299,9 @@ function LoonaPilot() {
                 status?.drive_state === "stop_sent" ? labels.stopSent : labels.driveUnknown}
             </Badge>
           }>
-            <div className={styles.pad} role="group" aria-label={labels.directions}>
-              {directions.map(([direction, Icon, cell]) => (
-                <button key={direction} type="button" className={`${styles.arrow} ${cell}`}
-                  disabled={!canAct || folded || !capabilities?.movements.includes(direction)}
-                  onClick={() => void move(direction)}>
-                  <Icon size={24} aria-hidden="true" />
-                  <span>{labels[direction]}</span>
-                </button>
-              ))}
-            </div>
+            <DirectionPad label={labels.directions} labels={labels} styles={directionPadStyles}
+              enabled={canAct && !folded ? capabilities?.movements ?? [] : []}
+              onDirection={direction => void move(direction)} />
           </Panel>
 
           {(capabilities?.pose || capabilities?.brightness) && (

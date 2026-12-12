@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { loonaRequest } from "../lib/loona-api";
+import { loonaRequest, type LoonaDirection } from "../lib/loona-api";
+import { loonaLabels } from "../lib/loona-labels";
+import { DirectionPad, type DirectionPadStyles } from "./direction-pad";
 
 const blocks = [
   "stop", "status", "frame", "head", "left-ear-up", "right-ear-up",
@@ -13,7 +15,7 @@ const blocks = [
 type Block = typeof blocks[number];
 type Run = { phase: string; completed_cycles?: number; direction_input?: string | null; steps: { block: Block; state: string; detail: string }[] };
 type Language = "pl" | "en" | "de";
-const directions = ["forward", "backward", "left", "right"] as const;
+const directions: readonly LoonaDirection[] = ["forward", "backward", "left", "right"];
 const poseBlocks = new Set<Block>(["head", "head-neutral", "left-ear-up", "right-ear-up", "left-ear-back", "right-ear-back",
   "left-ear-forward", "right-ear-forward"]);
 const example: Block[] = ["stop", "battery-check", "posture-check", "left-ear-up", "wait", "left-ear-back",
@@ -25,7 +27,7 @@ const driveExample: Block[] = ["stop", "posture-check", "direction", "status"];
 
 const copy = {
   pl: { title: "Program testowy", add: "Dodaj blok", remove: "Usuń", up: "W górę", down: "W dół", run: "Uruchom program",
-    example: "Wczytaj próbę uszu", monitor: "Wczytaj monitoring", drive: "Wczytaj sterowanie krokowe", waiting: "Wybierz kierunek jednego ruchu", directions: ["Przód", "Tył", "Lewo", "Prawo"], repeat: "Powtarzaj do naciśnięcia STOP", cycles: "Ukończone cykle", stopFirst: "Dodaj STOP jako pierwszy blok programu z ruchem.", hint: "Zarezerwuj Loonę i uruchom podgląd przed próbą z klatkami. STOP przerywa program.",
+    example: "Wczytaj próbę uszu", monitor: "Wczytaj monitoring", drive: "Wczytaj sterowanie krokowe", control: "Sterowanie programem", controlHint: "Strzałki działają, gdy program czeka na kierunek. Naciśnięcie wykonuje jeden ruch.", repeat: "Powtarzaj do naciśnięcia STOP", cycles: "Ukończone cykle", stopFirst: "Dodaj STOP jako pierwszy blok programu z ruchem.", hint: "Zarezerwuj Loonę i uruchom podgląd przed próbą z klatkami. STOP przerywa program.",
     log: "Dziennik programu", error: "Nie udało się odczytać programu.", startError: "Nie udało się uruchomić programu.", state: { idle: "Gotowy", running: "W toku", completed: "Zakończony", cancelled: "Przerwany", failed: "Błąd", pending: "Oczekuje" },
     blocks: { stop: "STOP", status: "Odczytaj stan", frame: "Czekaj na świeżą klatkę", head: "Ustaw głowę na 700", direction: "Poczekaj na kierunek i wykonaj jeden ruch",
       "left-ear-up": "Unieś lewe ucho", "right-ear-up": "Unieś prawe ucho",
@@ -34,7 +36,7 @@ const copy = {
       wait: "Odczekaj 2 s", "wait-long": "Odczekaj 5 s", "head-neutral": "Ustaw głowę w pozycji neutralnej",
       "left-ear-forward": "Ustaw lewe ucho do przodu", "right-ear-forward": "Ustaw prawe ucho do przodu", "battery-check": "Wymagaj baterii ≥ 20%", "posture-check": "Wymagaj normalnej postawy" } },
   en: { title: "Test program", add: "Add block", remove: "Remove", up: "Move up", down: "Move down", run: "Run program",
-    example: "Load ear test", monitor: "Load monitoring", drive: "Load step-by-step driving", waiting: "Choose a direction for one movement", directions: ["Forward", "Backward", "Left", "Right"], repeat: "Repeat until STOP is pressed", cycles: "Completed cycles", stopFirst: "Start a movement program with a STOP block.", hint: "Reserve Loona and open the preview before testing frames. STOP cancels the program.",
+    example: "Load ear test", monitor: "Load monitoring", drive: "Load step-by-step driving", control: "Program controls", controlHint: "The arrows work when the program is waiting for a direction. A press performs one movement.", repeat: "Repeat until STOP is pressed", cycles: "Completed cycles", stopFirst: "Start a movement program with a STOP block.", hint: "Reserve Loona and open the preview before testing frames. STOP cancels the program.",
     log: "Program log", error: "Could not read the program.", startError: "Could not start the program.", state: { idle: "Ready", running: "Running", completed: "Completed", cancelled: "Cancelled", failed: "Failed", pending: "Pending" },
     blocks: { stop: "STOP", status: "Read status", frame: "Wait for a fresh frame", head: "Set head to 700", direction: "Wait for a direction and move once",
       "left-ear-up": "Raise left ear", "right-ear-up": "Raise right ear",
@@ -43,7 +45,7 @@ const copy = {
       wait: "Wait 2 s", "wait-long": "Wait 5 s", "head-neutral": "Return head to neutral",
       "left-ear-forward": "Set left ear forward", "right-ear-forward": "Set right ear forward", "battery-check": "Require battery ≥ 20%", "posture-check": "Require normal posture" } },
   de: { title: "Testprogramm", add: "Block hinzufügen", remove: "Entfernen", up: "Nach oben", down: "Nach unten", run: "Programm starten",
-    example: "Ohrtest laden", monitor: "Überwachung laden", drive: "Schrittsteuerung laden", waiting: "Richtung für eine Bewegung auswählen", directions: ["Vorwärts", "Rückwärts", "Links", "Rechts"], repeat: "Bis zum Drücken von STOPP wiederholen", cycles: "Abgeschlossene Zyklen", stopFirst: "Beginne ein Bewegungsprogramm mit einem STOPP-Block.", hint: "Reserviere Loona und öffne die Vorschau vor dem Bildtest. STOPP bricht das Programm ab.",
+    example: "Ohrtest laden", monitor: "Überwachung laden", drive: "Schrittsteuerung laden", control: "Programmsteuerung", controlHint: "Die Pfeile sind aktiv, wenn das Programm auf eine Richtung wartet. Ein Tastendruck führt eine Bewegung aus.", repeat: "Bis zum Drücken von STOPP wiederholen", cycles: "Abgeschlossene Zyklen", stopFirst: "Beginne ein Bewegungsprogramm mit einem STOPP-Block.", hint: "Reserviere Loona und öffne die Vorschau vor dem Bildtest. STOPP bricht das Programm ab.",
     log: "Programmprotokoll", error: "Programm konnte nicht gelesen werden.", startError: "Das Programm konnte nicht gestartet werden.", state: { idle: "Bereit", running: "Läuft", completed: "Abgeschlossen", cancelled: "Abgebrochen", failed: "Fehler", pending: "Wartet" },
     blocks: { stop: "STOPP", status: "Status lesen", frame: "Auf ein neues Bild warten", head: "Kopf auf 700 stellen", direction: "Auf eine Richtung warten und einmal fahren",
       "left-ear-up": "Linkes Ohr heben", "right-ear-up": "Rechtes Ohr heben",
@@ -53,10 +55,11 @@ const copy = {
       "left-ear-forward": "Linkes Ohr nach vorn stellen", "right-ear-forward": "Rechtes Ohr nach vorn stellen", "battery-check": "Akku ≥ 20 % voraussetzen", "posture-check": "Normale Haltung voraussetzen" } },
 } as const;
 
-export function LoonaProgramming({ language, generation, active = true }: {
-  language: Language; generation?: number; active?: boolean;
+export function LoonaProgramming({ language, generation, active = true, directionPadStyles }: {
+  language: Language; generation?: number; active?: boolean; directionPadStyles: DirectionPadStyles;
 }) {
   const t = copy[language];
+  const controlsHeadingId = useId();
   const [plan, setPlan] = useState<Block[]>(["stop", "status", "frame", "head", "frame"]);
   const [repeat, setRepeat] = useState(false);
   const [selected, setSelected] = useState<Block>("status");
@@ -67,6 +70,8 @@ export function LoonaProgramming({ language, generation, active = true }: {
   const startVersion = useRef(0);
   const starting = useRef(false);
   const running = sending || run?.phase === "running";
+  const canSendDirection = active && generation !== undefined && !sending && !readError &&
+    run?.phase === "running" && Boolean(run.direction_input);
   const needsInitialStop = plan[0] !== "stop" && plan.some(block => poseBlocks.has(block) || block === "direction");
 
   useEffect(() => {
@@ -114,9 +119,9 @@ export function LoonaProgramming({ language, generation, active = true }: {
     }
   }
 
-  async function sendDirection(direction: typeof directions[number]) {
+  async function sendDirection(direction: LoonaDirection) {
     const inputId = run?.direction_input;
-    if (!inputId || generation === undefined || starting.current) return;
+    if (!inputId || !canSendDirection || starting.current) return;
     starting.current = true;
     startVersion.current += 1;
     setSending(true);
@@ -160,6 +165,17 @@ export function LoonaProgramming({ language, generation, active = true }: {
       }}>{t.drive}</Button>
     </div>
     <p className="text-sm text-theme-secondary">{t.hint}</p>
+    <section className="space-y-2 rounded-lg border border-theme p-3" aria-labelledby={controlsHeadingId}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={controlsHeadingId} className="font-medium">{t.control}</h3>
+        <Button size="sm" disabled={generation === undefined || !run || running || !plan.length || needsInitialStop}
+          onClick={() => void start()}>{t.run}</Button>
+      </div>
+      <p className="text-sm text-theme-secondary">{t.controlHint}</p>
+      <DirectionPad label={t.control} labels={loonaLabels[language]} styles={directionPadStyles}
+        enabled={canSendDirection ? directions : []} onDirection={direction => void sendDirection(direction)} />
+    </section>
+    {needsInitialStop && <p className="text-sm text-theme-secondary">{t.stopFirst}</p>}
     <ol className="space-y-2">
       {plan.map((block, index) => <li key={index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-theme p-2">
         <span>{index + 1}. {t.blocks[block]}</span>
@@ -179,18 +195,6 @@ export function LoonaProgramming({ language, generation, active = true }: {
     </div>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={repeat} disabled={running}
       onChange={event => setRepeat(event.target.checked)} />{t.repeat}</label>
-    {needsInitialStop && <p className="text-sm text-theme-secondary">{t.stopFirst}</p>}
-    <Button size="sm" disabled={generation === undefined || !run || running || !plan.length || needsInitialStop}
-      onClick={() => void start()}>{t.run}</Button>
-    {run?.direction_input && <div role="group" aria-label={t.waiting} className="space-y-2">
-      <p className="text-sm">{t.waiting}</p>
-      <div className="flex flex-wrap gap-2">
-        {directions.map((direction, index) => <Button key={direction} size="sm" variant="secondary"
-          disabled={sending || generation === undefined} onClick={() => void sendDirection(direction)}>
-          {t.directions[index]}
-        </Button>)}
-      </div>
-    </div>}
     {readError && <p role="alert" className="text-sm text-theme-secondary">{t.error}</p>}
     {startError && <p role="alert" className="text-sm text-theme-secondary">{startError}</p>}
     <section aria-label={t.log} className="space-y-2">
