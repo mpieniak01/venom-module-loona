@@ -416,3 +416,18 @@ test("successful polling clears a read error and preserves the last submission e
   assert.equal(screen.queryByText("Nie udało się odczytać programu."), null);
   assert.ok(screen.getByText("Odmowa programu z testu."));
 });
+
+test("programming submits one operator direction for the waiting step", async (context) => {
+  const calls = mockTransport(context, (path, method, init) => {
+    if (path === "/program") return json({ phase: "running", steps: [], direction_input: "step-token" });
+    if (path !== "/program/direction") return;
+    assert.equal(method, "POST");
+    assert.deepEqual(JSON.parse(String(init?.body)), { input_id: "step-token", direction: "left" });
+    return json({ phase: "running", steps: [], direction_input: null }, 202);
+  });
+  render(createElement(LoonaProgramming, { language: "pl", generation: 7 }));
+  const left = await screen.findByRole("button", { name: "Lewo" });
+  fireEvent.click(left);
+  await waitFor(() => assert.equal(screen.queryByRole("button", { name: "Lewo" }), null));
+  assert.equal(calls.filter(call => call === "POST /program/direction").length, 1);
+});

@@ -5,7 +5,9 @@ from contextlib import suppress
 from threading import RLock
 from time import monotonic
 from typing import Literal
+from uuid import UUID, uuid4
 
+from loona_robot.http.router import MOVEMENT_COMMANDS
 from pydantic import BaseModel, Field
 
 from .reservation import LoonaReservation, PilotController
@@ -14,7 +16,7 @@ Block = Literal[
     "status", "stop", "frame", "head", "left-ear-up", "right-ear-up",
     "left-ear-back", "right-ear-back", "screen-dim", "screen-normal",
     "wait", "wait-long", "battery-check", "posture-check",
-    "head-neutral", "left-ear-forward", "right-ear-forward",
+    "head-neutral", "left-ear-forward", "right-ear-forward", "direction",
 ]
 
 POSES = {
@@ -39,6 +41,11 @@ class ProgramInput(BaseModel):
     repeat: bool = False
 
 
+class DirectionInput(BaseModel):
+    input_id: UUID
+    direction: Literal["forward", "backward", "left", "right"]
+
+
 class LoonaProgram:
     """Run a bounded sequence through the existing pilot controller."""
 
@@ -48,12 +55,16 @@ class LoonaProgram:
         self.steps: list[dict[str, str]] = []
         self.task: asyncio.Task | None = None
         self.completed_cycles = 0
+        self.direction_input: UUID | None = None
+        self.direction_operation: dict | None = None
+        self.direction_generation = 0
 
     def snapshot(self) -> dict:
         with self.lock:
             return {
                 "phase": self.phase,
                 "completed_cycles": self.completed_cycles,
+                "direction_input": self.direction_input if self.phase == "running" else None,
                 "steps": [step.copy() for step in self.steps],
             }
 
@@ -64,12 +75,29 @@ class LoonaProgram:
             self.check_pilot(pilot, reservation, plan.generation)
             if pilot.status(touch=False)["busy"]:
                 raise ValueError("Poczekaj na zakończenie działania pilota.")
-            if any(block in POSES for block in plan.blocks) and (not plan.operator_ready or plan.blocks[0] != "stop"):
-                raise ValueError("Ruch głowy lub uszu wymaga potwierdzenia gotowości i bloku STOP na początku.")
+            if any(block in POSES or block == "direction" for block in plan.blocks) and (not plan.operator_ready or plan.blocks[0] != "stop"):
+                raise ValueError("Ruch robota wymaga potwierdzenia gotowości i bloku STOP na początku.")
             self.steps = [{"block": block, "state": "pending", "detail": ""} for block in plan.blocks]
             self.completed_cycles = 0
+            self.direction_input = None
+            self.direction_operation = None
+            self.direction_generation = plan.generation
             self.phase = "running"
             self.task = asyncio.create_task(self.run(pilot, reservation, plan))
+            return self.snapshot()
+
+    def receive_direction(
+        self, pilot: PilotController, reservation: LoonaReservation, request: DirectionInput
+    ) -> dict:
+        with self.lock:
+            if self.phase != "running" or self.direction_input != request.input_id:
+                raise ValueError("Program nie czeka na tę komendę kierunku.")
+            status = self.check_pilot(pilot, reservation, self.direction_generation)
+            if status.get("posture") != 50000 or status.get("busy"):
+                raise ValueError("Loona musi stać w normalnej postawie i być gotowa do ruchu.")
+            operation = pilot.submit(MOVEMENT_COMMANDS[request.direction], {"observed_ready": True})
+            self.direction_input = None
+            self.direction_operation = {**operation, "direction": request.direction}
             return self.snapshot()
 
     def manual_submit(self, pilot: PilotController, action: str, message: dict) -> dict:
@@ -115,6 +143,9 @@ class LoonaProgram:
                         status = check()
                         step["state"] = "running"
                         block = step["block"]
+                        if block == "direction":
+                            self.direction_operation = None
+                            self.direction_input = uuid4()
                         if block == "stop":
                             operation = pilot.submit("stop", {})
                         elif block in POSES:
@@ -166,6 +197,13 @@ class LoonaProgram:
                                 raise ValueError("Brak świeżej klatki w ciągu 8 s. Uruchom podgląd i ponów próbę.")
                             await asyncio.sleep(0.1)
                     else:
+                        if block == "direction":
+                            while operation is None:
+                                with self.lock:
+                                    check()
+                                    operation = self.direction_operation
+                                if operation is None:
+                                    await asyncio.sleep(0.1)
                         deadline = monotonic() + 8
                         while True:
                             with self.lock:
@@ -176,6 +214,9 @@ class LoonaProgram:
                                 (block in BRIGHTNESS_LEVELS and result["state"] == "confirmed")
                             ):
                                 detail = result.get("detail") or "Sterownik zakończył polecenie."
+                                if block == "direction" and operation:
+                                    labels = {"forward": "Przód", "backward": "Tył", "left": "Lewo", "right": "Prawo"}
+                                    detail = f"{labels[operation['direction']]}: {detail}"
                                 break
                             if result and result["state"] in {"cancelled", "failed"}:
                                 raise ValueError(result.get("detail") or "Polecenie nie powiodło się.")

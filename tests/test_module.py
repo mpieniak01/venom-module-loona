@@ -361,6 +361,45 @@ def test_continuous_program_repeats_and_interrupts_without_extra_commands(module
         assert client.get(route + "/program").json()["completed_cycles"] == stopped["completed_cycles"]
 
 
+def test_direction_program_consumes_each_input_once(module, monkeypatch):
+    from venom_module_loona import program, reservation
+
+    monkeypatch.setattr(program, "CYCLE_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        controller = module.state.loona_service.controller
+        assert client.post(route + "/reservation", headers=headers).status_code == 202
+        reserved = wait_for_reservation(client, "reserved")
+        plan = {"generation": reserved["generation"], "repeat": True, "blocks": ["stop", "direction"]}
+        assert client.post(route + "/program", json=plan, headers=headers).status_code == 409
+        assert client.post(route + "/program", json={**plan, "operator_ready": True}, headers=headers).status_code == 202
+
+        def wait_for_input(previous=None):
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                token = client.get(route + "/program").json()["direction_input"]
+                if token and token != previous:
+                    return token
+                sleep(0.01)
+            pytest.fail("Program did not ask for a direction")
+
+        token = wait_for_input()
+        assert [action for action, _ in controller.commands] == ["open", "stop", "stop"]
+        direction = {"input_id": token, "direction": "left"}
+        assert client.post(route + "/program/direction", json=direction, headers=headers).status_code == 202
+        assert client.post(route + "/program/direction", json=direction, headers=headers).status_code == 409
+        assert controller.commands.count(("opposite-turn-stop", {"observed_ready": True})) == 1
+        next_token = wait_for_input(token)
+        assert client.post(route + "/stop", headers=headers).status_code == 202
+        assert client.post(
+            route + "/program/direction", json={"input_id": next_token, "direction": "forward"}, headers=headers
+        ).status_code == 409
+        assert client.get(route + "/reservation").json()["phase"] == "reserved"
+        assert not any(action == "forward-stop" for action, _ in controller.commands)
+
+
 def test_program_guards_battery_before_actuation(module, monkeypatch):
     from venom_module_loona import reservation
 
