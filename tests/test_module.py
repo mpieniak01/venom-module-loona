@@ -288,12 +288,12 @@ def test_program_requires_reservation_and_runs_without_releasing_pilot(module, m
     headers = {"Origin": ORIGIN}
     route = "/api/loona/v1"
     with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
-        plan = {"generation": 1, "operator_ready": True, "blocks": ["stop", "status", "head"]}
+        plan = {"generation": 1, "blocks": ["stop", "status", "head"]}
         assert client.post(route + "/program", json=plan, headers=headers).status_code == 409
         assert client.post(route + "/reservation", headers=headers).status_code == 202
         reserved = wait_for_reservation(client, "reserved")
         plan["generation"] = reserved["generation"]
-        assert client.post(route + "/program", json={**plan, "operator_ready": False}, headers=headers).status_code == 409
+        assert client.post(route + "/program", json={**plan, "generation": reserved["generation"] + 1}, headers=headers).status_code == 409
         assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
         deadline = monotonic() + 2
         while monotonic() < deadline:
@@ -373,8 +373,8 @@ def test_direction_program_consumes_each_input_once(module, monkeypatch):
         assert client.post(route + "/reservation", headers=headers).status_code == 202
         reserved = wait_for_reservation(client, "reserved")
         plan = {"generation": reserved["generation"], "repeat": True, "blocks": ["stop", "direction"]}
-        assert client.post(route + "/program", json=plan, headers=headers).status_code == 409
-        assert client.post(route + "/program", json={**plan, "operator_ready": True}, headers=headers).status_code == 202
+        assert client.post(route + "/program", json={**plan, "blocks": ["direction"]}, headers=headers).status_code == 409
+        assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
 
         def wait_for_input(previous=None):
             deadline = monotonic() + 2
@@ -410,7 +410,7 @@ def test_program_guards_battery_before_actuation(module, monkeypatch):
         controller = module.state.loona_service.controller
         assert client.post(route + "/reservation", headers=headers).status_code == 202
         reserved = wait_for_reservation(client, "reserved")
-        plan = {"generation": reserved["generation"], "operator_ready": True,
+        plan = {"generation": reserved["generation"],
                 "blocks": ["stop", "battery-check", "posture-check", "right-ear-up", "screen-dim"]}
 
         def run_plan():

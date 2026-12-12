@@ -125,22 +125,6 @@
 .muted, .empty, .field, .events time { color: var(--ui-muted); font-size: 12px; }
 .empty { margin: 0; padding: 8px 0 16px; }
 
-.ready {
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 9px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.ready input {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  accent-color: var(--primary);
-}
-
 .pad {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 80px));
@@ -174,7 +158,7 @@
 }
 
 .arrow:disabled { opacity: .38; cursor: not-allowed; }
-.arrow:focus-visible, .ready input:focus-visible {
+.arrow:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }

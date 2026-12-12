@@ -37,7 +37,6 @@ CYCLE_INTERVAL_SECONDS = 1
 class ProgramInput(BaseModel):
     blocks: list[Block] = Field(min_length=1, max_length=12)
     generation: int = Field(ge=1)
-    operator_ready: bool = False
     repeat: bool = False
 
 
@@ -75,8 +74,8 @@ class LoonaProgram:
             self.check_pilot(pilot, reservation, plan.generation)
             if pilot.status(touch=False)["busy"]:
                 raise ValueError("Poczekaj na zakończenie działania pilota.")
-            if any(block in POSES or block == "direction" for block in plan.blocks) and (not plan.operator_ready or plan.blocks[0] != "stop"):
-                raise ValueError("Ruch robota wymaga potwierdzenia gotowości i bloku STOP na początku.")
+            if plan.blocks[0] != "stop" and any(block in POSES or block == "direction" for block in plan.blocks):
+                raise ValueError("Program z ruchem musi zaczynać się od bloku STOP.")
             self.steps = [{"block": block, "state": "pending", "detail": ""} for block in plan.blocks]
             self.completed_cycles = 0
             self.direction_input = None
