@@ -288,12 +288,12 @@ def test_program_requires_reservation_and_runs_without_releasing_pilot(module, m
     headers = {"Origin": ORIGIN}
     route = "/api/loona/v1"
     with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
-        plan = {"generation": 1, "operator_ready": True, "blocks": ["stop", "status", "head"]}
+        plan = {"generation": 1, "blocks": ["stop", "status", "head"]}
         assert client.post(route + "/program", json=plan, headers=headers).status_code == 409
         assert client.post(route + "/reservation", headers=headers).status_code == 202
         reserved = wait_for_reservation(client, "reserved")
         plan["generation"] = reserved["generation"]
-        assert client.post(route + "/program", json={**plan, "operator_ready": False}, headers=headers).status_code == 409
+        assert client.post(route + "/program", json={**plan, "generation": reserved["generation"] + 1}, headers=headers).status_code == 409
         assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
         deadline = monotonic() + 2
         while monotonic() < deadline:
@@ -319,6 +319,87 @@ def test_program_requires_reservation_and_runs_without_releasing_pilot(module, m
         assert [action for action, _ in controller.commands].count("pose") == 1
 
 
+@pytest.mark.parametrize("interrupt", ["stop", "reservation-lost"])
+def test_continuous_program_repeats_and_interrupts_without_extra_commands(module, monkeypatch, interrupt):
+    from venom_module_loona import program, reservation
+
+    monkeypatch.setattr(program, "CYCLE_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        controller = module.state.loona_service.controller
+        assert client.post(route + "/reservation", headers=headers).status_code == 202
+        reserved = wait_for_reservation(client, "reserved")
+        plan = {"generation": reserved["generation"], "repeat": True, "blocks": ["stop", "status"]}
+        assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
+        deadline = monotonic() + 2
+        while monotonic() < deadline:
+            run = client.get(route + "/program").json()
+            if run["completed_cycles"] >= 2:
+                break
+            sleep(0.005)
+        assert run["phase"] == "running"
+        assert run["completed_cycles"] >= 2
+
+        if interrupt == "stop":
+            assert client.post(route + "/stop", headers=headers).status_code == 202
+            assert client.get(route + "/reservation").json()["phase"] == "reserved"
+        else:
+            controller.phase = "idle"
+
+        deadline = monotonic() + 2
+        while monotonic() < deadline:
+            stopped = client.get(route + "/program").json()
+            if stopped["phase"] != "running":
+                break
+            sleep(0.005)
+        assert stopped["phase"] == ("cancelled" if interrupt == "stop" else "failed")
+        issued = len(controller.commands)
+        sleep(0.06)
+        assert len(controller.commands) == issued
+        assert client.get(route + "/program").json()["completed_cycles"] == stopped["completed_cycles"]
+
+
+def test_direction_program_consumes_each_input_once(module, monkeypatch):
+    from venom_module_loona import program, reservation
+
+    monkeypatch.setattr(program, "CYCLE_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        controller = module.state.loona_service.controller
+        assert client.post(route + "/reservation", headers=headers).status_code == 202
+        reserved = wait_for_reservation(client, "reserved")
+        plan = {"generation": reserved["generation"], "repeat": True, "blocks": ["stop", "direction"]}
+        assert client.post(route + "/program", json={**plan, "blocks": ["direction"]}, headers=headers).status_code == 409
+        assert client.post(route + "/program", json=plan, headers=headers).status_code == 202
+
+        def wait_for_input(previous=None):
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                token = client.get(route + "/program").json()["direction_input"]
+                if token and token != previous:
+                    return token
+                sleep(0.01)
+            pytest.fail("Program did not ask for a direction")
+
+        token = wait_for_input()
+        assert [action for action, _ in controller.commands] == ["open", "stop", "stop"]
+        direction = {"input_id": token, "direction": "left"}
+        assert client.post(route + "/program/direction", json=direction, headers=headers).status_code == 202
+        assert client.post(route + "/program/direction", json=direction, headers=headers).status_code == 409
+        assert controller.commands.count(("opposite-turn-stop", {"observed_ready": True})) == 1
+        next_token = wait_for_input(token)
+        assert client.post(route + "/stop", headers=headers).status_code == 202
+        assert client.post(
+            route + "/program/direction", json={"input_id": next_token, "direction": "forward"}, headers=headers
+        ).status_code == 409
+        assert client.get(route + "/reservation").json()["phase"] == "reserved"
+        assert not any(action == "forward-stop" for action, _ in controller.commands)
+
+
 def test_program_guards_battery_before_actuation(module, monkeypatch):
     from venom_module_loona import reservation
 
@@ -329,7 +410,7 @@ def test_program_guards_battery_before_actuation(module, monkeypatch):
         controller = module.state.loona_service.controller
         assert client.post(route + "/reservation", headers=headers).status_code == 202
         reserved = wait_for_reservation(client, "reserved")
-        plan = {"generation": reserved["generation"], "operator_ready": True,
+        plan = {"generation": reserved["generation"],
                 "blocks": ["stop", "battery-check", "posture-check", "right-ear-up", "screen-dim"]}
 
         def run_plan():

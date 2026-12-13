@@ -11,7 +11,7 @@ from loona_robot.http import create_router
 from venom_core.api.transport_access import require_operator_request
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
-from ..program import ProgramInput
+from ..program import DirectionInput, ProgramInput
 from ..reservation import ReservationState
 from ..service import STATE_NAME, LoonaService, lifespan
 
@@ -146,6 +146,17 @@ async def start_program(plan: ProgramInput) -> dict:
         raise HTTPException(status_code=503, detail={"reason_code": "LOONA_DEVICE_NOT_CONFIGURED"})
     try:
         return service.program.start(service.controller, service.reservation, plan)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post(f"{API_PREFIX}/program/direction", status_code=202, tags=["Pilot"])
+async def program_direction(direction: DirectionInput) -> dict:
+    service = bound_service()
+    if service.controller is None or service.configuration != "configured":
+        raise HTTPException(status_code=503, detail={"reason_code": "LOONA_DEVICE_NOT_CONFIGURED"})
+    try:
+        return service.program.receive_direction(service.controller, service.reservation, direction)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

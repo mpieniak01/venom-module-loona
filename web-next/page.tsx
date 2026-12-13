@@ -2,11 +2,12 @@
 
 import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, Download, RefreshCw, Square } from "lucide-react";
+import { Bot, Download, RefreshCw, Square } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/lib/i18n";
 import { ControlSlider } from "./components/control-slider";
+import { DirectionPad } from "./components/direction-pad";
 import { LoonaMedia } from "./components/loona-media";
 import { LoonaProgramming } from "./components/loona-programming";
 import type { LoonaPoseAxis, LoonaStatus } from "./lib/loona-api";
@@ -15,12 +16,14 @@ import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
 import { useLoona } from "./lib/use-loona";
 import styles from "./loona.module.css";
 
-const directions = [
-  ["forward", ArrowUp, styles.forward],
-  ["left", ArrowLeft, styles.left],
-  ["backward", ArrowDown, styles.backward],
-  ["right", ArrowRight, styles.right],
-] as const;
+const directionPadStyles = {
+  pad: styles.pad,
+  arrow: styles.arrow,
+  forward: styles.forward,
+  backward: styles.backward,
+  left: styles.left,
+  right: styles.right,
+};
 
 const poseAxes = ["head", "left-ear", "right-ear"] as const satisfies readonly LoonaPoseAxis[];
 
@@ -209,7 +212,6 @@ function LoonaPilot() {
     readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, showFile, stop, addNote,
     displaying, previewRecoveryPending, resumePreview,
   } = useLoona(labels);
-  const [readyFor, setReadyFor] = useState<number | null>(null);
   const [programming, setProgramming] = useState(false);
   const tabNames = { pl: ["Pilot", "Programowanie"], en: ["Pilot", "Programming"], de: ["Pilot", "Programmierung"] }[language];
   const [selectedShow, setSelectedShow] = useState<number>();
@@ -223,10 +225,10 @@ function LoonaPilot() {
     (ownsSession && phase !== "idle" && phase !== "reading"));
   const canStop = connected && Boolean(phase && phase !== "idle" && phase !== "reading");
   const pilotActive = connected && reservation?.phase === "reserved" && phase === "active" && status?.mode === 1000;
-  const ready = pilotActive && !reservation.program_running && readyFor === reservation.generation;
   const folded = status?.posture === 40000;
-  const canAct = pilotActive && ready && !busy;
-  const canDisplay = pilotActive && !reservation.program_running && !busy && !status?.busy;
+  const controlsEnabled = pilotActive && !reservation.program_running;
+  const controlsBusy = busy || Boolean(status?.busy);
+  const canAct = controlsEnabled && !controlsBusy;
   const showNumber = capabilities?.shows.find(number => number === selectedShow) ?? capabilities?.shows[0];
   const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy;
   const connectionText = loading ? labels.loading : configured === false ? labels.notConfigured :
@@ -241,16 +243,9 @@ function LoonaPilot() {
     configured === false ? "warning" : !connected ? "danger" : pilotActive ? "success" : "neutral";
 
   useEffect(() => {
-    const disarm = () => { if (document.hidden) setReadyFor(null); };
-    document.addEventListener("visibilitychange", disarm);
-    return () => document.removeEventListener("visibilitychange", disarm);
-  }, []);
-
-  useEffect(() => {
     if (!canStop) return;
     function handleEscape(event: KeyboardEvent) {
       if (event.key === "Escape" && !event.repeat) {
-        setReadyFor(null);
         void stop();
       }
     }
@@ -271,14 +266,14 @@ function LoonaPilot() {
             <RefreshCw size={16} aria-hidden="true" />{labels.refresh}
           </Button>
           {canClose ? (
-            <Button size="sm" variant="secondary" title={labels.closeHint} onClick={() => { setReadyFor(null); void closePilot(); }}>
+            <Button size="sm" variant="secondary" title={labels.closeHint} onClick={() => void closePilot()}>
               {labels.close}
             </Button>
           ) : (
-            <Button size="sm" disabled={!canOpen} onClick={() => { setReadyFor(null); void openPilot(); }}>{labels.open}</Button>
+            <Button size="sm" disabled={!canOpen} onClick={() => void openPilot()}>{labels.open}</Button>
           )}
           <Button size="sm" variant="danger" className={styles.stop} disabled={!canStop}
-            title={labels.stopHint} aria-keyshortcuts="Escape" onClick={() => { setReadyFor(null); void stop(); }}>
+            title={labels.stopHint} aria-keyshortcuts="Escape" onClick={() => void stop()}>
             <Square size={15} aria-hidden="true" />{labels.stop}
           </Button>
         </div>
@@ -286,7 +281,7 @@ function LoonaPilot() {
 
       <nav className="flex gap-2" aria-label={labels.title}>
         {tabNames.map((name, index) => <Button key={name} size="sm" variant={programming === Boolean(index) ? "secondary" : "ghost"}
-          aria-pressed={programming === Boolean(index)} onClick={() => { setReadyFor(null); setProgramming(Boolean(index)); }}>
+          aria-pressed={programming === Boolean(index)} onClick={() => setProgramming(Boolean(index))}>
           {name}
         </Button>)}
       </nav>
@@ -296,7 +291,7 @@ function LoonaPilot() {
           <Telemetry status={status} language={language} labels={labels} />
         </div>
         <section className={styles.panel} hidden={!programming}>
-          <LoonaProgramming language={language} active={programming}
+          <LoonaProgramming language={language} active={programming} directionPadStyles={directionPadStyles}
             generation={pilotActive ? reservation.generation : undefined} />
         </section>
         {!programming && <div className={styles.stack}>
@@ -306,20 +301,9 @@ function LoonaPilot() {
                 status?.drive_state === "stop_sent" ? labels.stopSent : labels.driveUnknown}
             </Badge>
           }>
-            <label className={styles.ready}>
-              <input type="checkbox" checked={ready} disabled={reservation?.program_running} onChange={event => setReadyFor(event.target.checked ? reservation?.generation ?? null : null)} />
-              <span>{labels.ready}</span>
-            </label>
-            <div className={styles.pad} role="group" aria-label={labels.directions}>
-              {directions.map(([direction, Icon, cell]) => (
-                <button key={direction} type="button" className={`${styles.arrow} ${cell}`}
-                  disabled={!canAct || folded || !capabilities?.movements.includes(direction)}
-                  onClick={() => void move(direction, ready)}>
-                  <Icon size={24} aria-hidden="true" />
-                  <span>{labels[direction]}</span>
-                </button>
-              ))}
-            </div>
+            <DirectionPad label={labels.directions} labels={labels} styles={directionPadStyles}
+              enabled={canAct && !folded ? capabilities?.movements ?? [] : []}
+              onDirection={direction => void move(direction)} />
           </Panel>
 
           {(capabilities?.pose || capabilities?.brightness) && (
@@ -330,12 +314,12 @@ function LoonaPilot() {
                   if (!limits) return null;
                   const value = status?.pose?.[axis] ?? limits.home;
                   return <ControlSlider key={axis} label={labels[axis]} limits={limits}
-                    confirmed={value} disabled={!pilotActive || !ready || folded} busy={busy} className={styles.range}
-                    submit={position => setPose(axis, position, ready)} />;
+                    confirmed={value} disabled={!controlsEnabled || folded} busy={controlsBusy} className={styles.range}
+                    submit={position => setPose(axis, position)} />;
                 })}
                 {capabilities.brightness && (
                   <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
-                    confirmed={status?.readings?.brightness ?? null} disabled={!pilotActive || reservation?.program_running === true} busy={busy} className={styles.range}
+                    confirmed={status?.readings?.brightness ?? null} disabled={!controlsEnabled} busy={controlsBusy} className={styles.range}
                     submit={setBrightness} />
                 )}
               </div>
@@ -346,7 +330,7 @@ function LoonaPilot() {
             <Panel title={labels.displayTitle}>
               <form className={styles.displayForm} onSubmit={event => {
                 event.preventDefault();
-                if (displayFile && validDisplayFile && canDisplay) {
+                if (displayFile && validDisplayFile && canAct) {
                   setDisplayFailed(false);
                   void showFile(displayFile).then(success => setDisplayFailed(!success));
                 }
@@ -354,18 +338,18 @@ function LoonaPilot() {
                 <label className={styles.field}>
                   <span>{labels.displayFile}</span>
                   <input className={styles.fieldControl} type="file" accept=".jpg,.jpeg,.mp4"
-                    disabled={!canDisplay} onChange={event => {
+                    disabled={!canAct} onChange={event => {
                       setDisplayFailed(false);
                       setDisplayFile(event.currentTarget.files?.[0]);
                     }} />
                 </label>
-                <Button size="sm" type="submit" disabled={!validDisplayFile || !canDisplay}>
+                <Button size="sm" type="submit" disabled={!validDisplayFile || !canAct}>
                   {displaying ? labels.displaySending : labels.displaySubmit}
                 </Button>
               </form>
               <div className={styles.displayFeedback}>
                 {!pilotActive && !displaying && <p>{labels.displayRequiresPilot}</p>}
-                {pilotActive && !canDisplay && !displaying && <p>{labels.displayBusy}</p>}
+                {pilotActive && !canAct && !displaying && <p>{labels.displayBusy}</p>}
                 {displayFile && !validDisplayFile && <p className={styles.error} role="alert">{labels.displayInvalid}</p>}
                 {displayFailed && <p className={styles.error} role="alert">{error ?? labels.displayFailed}</p>}
               </div>
@@ -374,12 +358,12 @@ function LoonaPilot() {
 
           <Panel title={labels.actions}>
             <div className={styles.actions}>
-              <Button size="sm" variant="secondary" disabled={!canAct || !folded} onClick={() => void action("stand", ready)}>
+              <Button size="sm" variant="secondary" disabled={!canAct || !folded} onClick={() => void action("stand")}>
                 {labels.stand}
               </Button>
               {capabilities?.actions.map(({ id }) => (
                 <Button key={id} size="sm" variant="secondary" disabled={!canAct || folded}
-                  onClick={() => void action(id, ready)}>{labels[id]}</Button>
+                  onClick={() => void action(id)}>{labels[id]}</Button>
               ))}
             </div>
             <div className={styles.show}>

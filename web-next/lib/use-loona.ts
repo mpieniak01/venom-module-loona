@@ -379,15 +379,17 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     reservationRef.current?.phase === "reserved" &&
     statusRef.current?.phase === "active" &&
     statusRef.current.mode === PILOT_MODE &&
-    !statusRef.current.busy,
+    !statusRef.current.busy &&
+    !reservationRef.current.program_running,
   []);
 
   const readStatus = useCallback(async () => {
     const state = statusRef.current;
-    if (state && !state.busy && (state.phase === "idle" || canDrive())) {
+    if (state && !state.busy && (state.phase === "idle" || (state.phase === "active" && state.mode === PILOT_MODE &&
+        reservationRef.current?.phase === "reserved"))) {
       await run({ path: "/status/refresh" });
     }
-  }, [canDrive, run]);
+  }, [run]);
 
   const openPilot = useCallback(async () => {
     const life = runtime.current;
@@ -416,21 +418,21 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   const closePilot = useCallback(() => interrupt(true), [interrupt]);
   const stop = useCallback(() => interrupt(false), [interrupt]);
 
-  const move = useCallback(async (direction: LoonaDirection, operatorReady: boolean) => {
-    if (operatorReady && canDrive() && statusRef.current?.posture !== 40000) {
+  const move = useCallback(async (direction: LoonaDirection) => {
+    if (canDrive() && statusRef.current?.posture !== 40000) {
       await run({ path: "/movements", body: { direction, operator_ready: true } });
     }
   }, [canDrive, run]);
 
-  const action = useCallback(async (name: LoonaAction, operatorReady: boolean) => {
+  const action = useCallback(async (name: LoonaAction) => {
     const folded = statusRef.current?.posture === 40000;
-    if (operatorReady && canDrive() && (name === "stand") === folded) {
+    if (canDrive() && (name === "stand") === folded) {
       await run({ path: "/actions", body: { action: name, operator_ready: true } });
     }
   }, [canDrive, run]);
 
-  const setPose = useCallback(async (axis: LoonaPoseAxis, position: number, operatorReady: boolean) => {
-    if (operatorReady && canDrive() && statusRef.current?.posture !== 40000) {
+  const setPose = useCallback(async (axis: LoonaPoseAxis, position: number) => {
+    if (canDrive() && statusRef.current?.posture !== 40000) {
       return run({ path: "/pose", body: { axis, position, operator_ready: true } });
     }
     return false;

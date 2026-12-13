@@ -32,15 +32,25 @@ test("a successful submission can be reversed before the next status reading", a
 });
 
 test("status updates preserve the focused slider and any unsubmitted edit", async () => {
-  const { view, slider, input } = fixture(async () => true);
+  const sent: number[] = [];
+  const { view, slider, input } = fixture(async value => {
+    sent.push(value);
+    return true;
+  });
   input.focus();
   fireEvent.change(input, { target: { value: "65" } });
   view.rerender(slider(50, true));
   assert.equal(view.getByRole("slider"), input);
+  assert.equal(input.disabled, false);
+  assert.equal(input.getAttribute("aria-disabled"), "true");
   assert.equal(document.activeElement, input);
+  fireEvent.change(input, { target: { value: "72" } });
+  await act(async () => { fireEvent.keyUp(input, { key: "ArrowRight" }); });
   assert.equal(input.value, "65");
+  assert.deepEqual(sent, []);
 
   view.rerender(slider(50));
+  assert.equal(input.hasAttribute("aria-disabled"), false);
   fireEvent.pointerCancel(input);
   assert.equal(input.value, "50");
   assert.equal(document.activeElement, input);

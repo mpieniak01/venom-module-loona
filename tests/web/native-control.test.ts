@@ -77,7 +77,7 @@ test("initial observation stays passive and drops a cached status when the conne
   await waitFor(() => assert.equal(view.result.current.status?.phase, "active"));
   assert.equal(view.result.current.connected, true);
   assert.equal(view.result.current.ownsSession, false);
-  await act(() => view.result.current.move("forward", true));
+  await act(() => view.result.current.move("forward"));
   assert.ok(calls.every((call) => call.startsWith("GET ")));
   offline = true;
   await waitFor(() => assert.equal(view.result.current.connected, false), { timeout: 1_800 });
@@ -102,12 +102,12 @@ test("pose and brightness use the owned pilot session", async (context) => {
   });
   const view = renderHook(useLoona);
   await waitFor(() => assert.equal(view.result.current.status?.phase, "idle"));
+  await act(async () => assert.equal(await view.result.current.setPose("head", 700), false));
   await act(async () => assert.equal(await view.result.current.setBrightness(46), false));
   await act(() => view.result.current.openPilot());
   await waitFor(() => assert.equal(view.result.current.status?.phase, "active"), { timeout: 1_800 });
   await waitFor(() => assert.equal(view.result.current.ownsSession, true), { timeout: 1_800 });
-  await act(async () => assert.equal(await view.result.current.setPose("head", 700, false), false));
-  await act(async () => assert.equal(await view.result.current.setPose("right-ear", 1800, true), true));
+  await act(async () => assert.equal(await view.result.current.setPose("right-ear", 1800), true));
   await act(async () => assert.equal(await view.result.current.setBrightness(46), true));
   assert.deepEqual(settings, [
     ["/pose", { axis: "right-ear", position: 1800, operator_ready: true }],
@@ -138,7 +138,7 @@ test("STOP supersedes a pending command and follows its HTTP submission", async 
   let move!: Promise<void>;
   let stop!: Promise<void>;
   act(() => {
-    move = view.result.current.move("forward", true);
+    move = view.result.current.move("forward");
     stop = view.result.current.stop();
   });
   assert.equal(calls.filter((call) => call === "POST /movements").length, 1);
@@ -253,7 +253,7 @@ test("reconnecting cannot drive or release an unrelated pilot", async (context) 
   await waitFor(() => assert.equal(view.result.current.reservation?.phase, "other"), { timeout: 1_800 });
   assert.equal(view.result.current.ownsSession, false);
   await act(async () => {
-    await view.result.current.move("forward", true);
+    await view.result.current.move("forward");
     await view.result.current.closePilot();
   });
   assert.ok(!calls.includes("POST /movements"));
@@ -337,25 +337,30 @@ for (const scenario of ["restore", "existing", "status-retry", "stop-during-retr
   });
 }
 
-test("programming requires operator confirmation and shows feedback from the server", async (context) => {
+const directionPadStyles = {
+  pad: "pad", arrow: "arrow", forward: "forward", backward: "backward", right: "right", left: "left",
+};
+
+test("programming starts with an active reservation and shows feedback from the server", async (context) => {
   mockTransport(context, (path, method, init) => {
     if (path !== "/program") return;
     if (method === "GET") return json({ phase: "idle", steps: [] });
     assert.deepEqual(JSON.parse(String(init?.body)), {
-      blocks: ["stop", "status", "frame", "head", "frame"], generation: 7, operator_ready: true,
+      blocks: ["stop", "status", "frame", "head", "frame"], generation: 7,
     });
     return json({
       phase: "completed", steps: [{ block: "frame", state: "completed", detail: "Odebrano świeżą klatkę." }],
     }, 202);
   });
-  const view = render(createElement(LoonaProgramming, { language: "pl", generation: 7 }));
-  const start = await screen.findByRole("button", { name: "Uruchom program" });
-  assert.equal((start as HTMLButtonElement).disabled, true);
-  fireEvent.click(screen.getByRole("checkbox"));
-  assert.equal((start as HTMLButtonElement).disabled, false);
-  view.rerender(createElement(LoonaProgramming, { language: "pl", generation: 8 }));
-  assert.equal((start as HTMLButtonElement).disabled, true);
-  view.rerender(createElement(LoonaProgramming, { language: "pl", generation: 7 }));
+  const view = render(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7 }));
+  const start = await screen.findByRole("button", { name: "Uruchom program" }) as HTMLButtonElement;
+  await waitFor(() => assert.equal(start.disabled, false));
+  assert.equal(screen.queryByRole("checkbox", { name: /Potwierdzam/ }), null);
+  const left = screen.getByRole("button", { name: "Lewo" }) as HTMLButtonElement;
+  assert.equal(left.disabled, true);
+  view.rerender(createElement(LoonaProgramming, { directionPadStyles, language: "pl" }));
+  assert.equal(start.disabled, true);
+  view.rerender(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7 }));
   fireEvent.click(start);
   assert.ok(await screen.findByText(/Odebrano świeżą klatkę/));
 });
@@ -374,18 +379,15 @@ test("programming keeps edits when returning to the tab and ignores a GET from b
     assert.equal(JSON.parse(String(init?.body)).blocks.length, 6);
     return json({ phase: "running", steps: [] }, 202);
   });
-  const props = { language: "pl", generation: 7 } as const;
+  const props = { directionPadStyles, language: "pl", generation: 7 } as const;
   const view = render(createElement(LoonaProgramming, props));
-  fireEvent.click(await screen.findByRole("button", { name: "Dodaj blok", exact: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Dodaj blok" }));
   assert.ok(screen.getByText("6. Odczytaj stan"));
-  fireEvent.click(screen.getByRole("checkbox"));
   view.rerender(createElement(LoonaProgramming, { ...props, active: false }));
   view.rerender(createElement(LoonaProgramming, props));
   assert.ok(screen.getByText("6. Odczytaj stan"));
-  assert.equal((screen.getByRole("checkbox") as HTMLInputElement).checked, false);
 
   await waitFor(() => assert.equal(reads, 2));
-  fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "Uruchom program" }));
   await screen.findByText("W toku");
   await act(async () => { finishOldRead(json({ phase: "idle", steps: [] })); });
@@ -402,9 +404,8 @@ test("successful polling clears a read error and preserves the last submission e
     return reads === 2 ? json({}, 503) : json({ phase: "idle", steps: [] });
   });
   await act(async () => {
-    render(createElement(LoonaProgramming, { language: "pl", generation: 7 }));
+    render(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7 }));
   });
-  fireEvent.click(screen.getByRole("checkbox"));
   const start = screen.getByRole("button", { name: "Uruchom program" }) as HTMLButtonElement;
   assert.equal(start.disabled, false);
   await act(async () => { fireEvent.click(start); });
@@ -415,4 +416,24 @@ test("successful polling clears a read error and preserves the last submission e
   await act(async () => { context.mock.timers.tick(500); });
   assert.equal(screen.queryByText("Nie udało się odczytać programu."), null);
   assert.ok(screen.getByText("Odmowa programu z testu."));
+});
+
+test("programming submits one operator direction for the waiting step", async (context) => {
+  const calls = mockTransport(context, (path, method, init) => {
+    if (path === "/program") return json({ phase: "running", steps: [], direction_input: "step-token" });
+    if (path !== "/program/direction") return;
+    assert.equal(method, "POST");
+    assert.deepEqual(JSON.parse(String(init?.body)), { input_id: "step-token", direction: "left" });
+    return json({ phase: "running", steps: [], direction_input: null }, 202);
+  });
+  await act(async () => {
+    render(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7 }));
+  });
+  const left = screen.getByRole("button", { name: "Lewo" }) as HTMLButtonElement;
+  assert.equal(left.disabled, false);
+  await act(async () => { fireEvent.click(left); });
+  assert.equal(screen.getByRole("button", { name: "Lewo" }), left);
+  assert.equal(left.disabled, true);
+  fireEvent.click(left);
+  assert.equal(calls.filter(call => call === "POST /program/direction").length, 1);
 });
