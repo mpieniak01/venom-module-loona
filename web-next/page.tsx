@@ -226,7 +226,9 @@ function LoonaPilot() {
   const canStop = connected && Boolean(phase && phase !== "idle" && phase !== "reading");
   const pilotActive = connected && reservation?.phase === "reserved" && phase === "active" && status?.mode === 1000;
   const folded = status?.posture === 40000;
-  const canAct = pilotActive && !reservation.program_running && !busy && !status?.busy;
+  const controlsEnabled = pilotActive && !reservation.program_running;
+  const controlsBusy = busy || Boolean(status?.busy);
+  const canAct = controlsEnabled && !controlsBusy;
   const showNumber = capabilities?.shows.find(number => number === selectedShow) ?? capabilities?.shows[0];
   const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy;
   const connectionText = loading ? labels.loading : configured === false ? labels.notConfigured :
@@ -312,12 +314,12 @@ function LoonaPilot() {
                   if (!limits) return null;
                   const value = status?.pose?.[axis] ?? limits.home;
                   return <ControlSlider key={axis} label={labels[axis]} limits={limits}
-                    confirmed={value} disabled={!canAct || folded} busy={busy} className={styles.range}
+                    confirmed={value} disabled={!controlsEnabled || folded} busy={controlsBusy} className={styles.range}
                     submit={position => setPose(axis, position)} />;
                 })}
                 {capabilities.brightness && (
                   <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
-                    confirmed={status?.readings?.brightness ?? null} disabled={!canAct} busy={busy} className={styles.range}
+                    confirmed={status?.readings?.brightness ?? null} disabled={!controlsEnabled} busy={controlsBusy} className={styles.range}
                     submit={setBrightness} />
                 )}
               </div>

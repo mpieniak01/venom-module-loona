@@ -7,7 +7,7 @@ from loona_robot import LoonaController, protocol
 from loona_robot.controller import Pilot
 from loona_robot.transport import Reader
 
-from .discovery import resolve_device_address
+from .discovery import discovery_network, resolve_device_address
 
 
 class BatteryReader(Reader):
@@ -46,10 +46,12 @@ class BatteryPilot(Pilot):
 
 class ProgramController(LoonaController):
     def make_pilot(self, host, pin, profile):
+        cidr = self.config.get("discovery_cidr")
+        discovery_network(host, cidr)  # Reject invalid configuration before starting a session.
         reader = partial(BatteryReader, fingerprint=pin, tls=self.tls)
 
         def connect_reader(current_host, **options):
-            address = resolve_device_address(current_host, pin, self.tls["ca"])
+            address = resolve_device_address(current_host, pin, self.tls["ca"], cidr=cidr)
             if address != current_host:
                 with pilot.lock:
                     pilot.host = address

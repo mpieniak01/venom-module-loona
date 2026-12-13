@@ -35,6 +35,8 @@ Przykład dla użytkownika `ubuntu`:
 host = "ADRES_IP_ROBOTA"
 certificate_sha256 = "ZWERYFIKOWANY_ODCISK_SHA256"
 profile = "account.json"
+# Opcjonalnie dla sieci lokalnej z maską /23
+# discovery_cidr = "192.168.0.0/23"
 
 [tls]
 ca = "ca.pem"
@@ -46,6 +48,14 @@ Podstaw dane robota i działający profil konta Loony. Profil oraz klucz trzymaj
 w prywatnym katalogu czytelnym dla procesu Venoma. W module ustawienia sprzętu
 są przypisywane przez konfigurację hosta. Zmiana pliku wymaga ponownego
 uruchomienia backendu.
+
+Po zmianie adresu przez DHCP moduł najpierw sprawdza zapisany adres, a potem
+szuka tego samego certyfikatu w sieci `/24`. Opcjonalne pole `discovery_cidr`
+przed sekcją `[tls]` zastępuje domyślną sieć. Podaj adres sieci IPv4 w zapisie
+CIDR, który obejmuje zapisany `host`, mieści się w prywatnym zakresie RFC 1918
+i zawiera najwyżej 512 adresów (`/23` lub węższy). Przykładowy zakres pozwala
+odnaleźć robota po zmianie adresu z `192.168.0.244` na `192.168.1.246`.
+Nieprawidłowy zakres blokuje uruchomienie sesji.
 
 W istniejącym profilu Venoma ustaw:
 

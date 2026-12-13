@@ -49,14 +49,72 @@ def test_probe_rejects_a_different_certificate(monkeypatch):
     assert not discovery.matches_device("192.168.1.246", sha256(b"my-device").hexdigest(), context)
     assert discovery.matches_device("192.168.1.246", sha256(b"other-device").hexdigest(), context)
 
-def test_program_pilot_uses_the_discovered_address_for_the_next_session(monkeypatch):
+
+@pytest.mark.parametrize("cidr", [None, "192.168.0.0/23"])
+def test_program_pilot_uses_the_discovered_address_for_the_next_session(monkeypatch, cidr):
     resolver = MagicMock(return_value="192.168.1.246")
     monkeypatch.setattr(battery, "resolve_device_address", resolver)
     controller = battery.ProgramController.__new__(battery.ProgramController)
+    controller.config = {} if cidr is None else {"discovery_cidr": cidr}
     controller.tls = {"ca": Path("ca.pem")}
     pilot = controller.make_pilot("192.168.1.244", "pin", {})
 
     assert pilot.reader_factory(pilot.host).host == "192.168.1.246"
-    resolver.assert_called_once_with("192.168.1.244", "pin", Path("ca.pem"))
+    resolver.assert_called_once_with("192.168.1.244", "pin", Path("ca.pem"), cidr=cidr)
     assert pilot.reader_factory(pilot.host).host == "192.168.1.246"
-    resolver.assert_called_with("192.168.1.246", "pin", Path("ca.pem"))
+    resolver.assert_called_with("192.168.1.246", "pin", Path("ca.pem"), cidr=cidr)
+
+
+def test_configured_network_survives_dhcp_change_across_24_boundary(monkeypatch, tmp_path):
+    pin = "a" * 64
+    path = tmp_path / "loona.toml"
+    path.write_text(
+        'host = "192.168.0.244"\ndiscovery_cidr = "192.168.0.0/23"\n'
+        f'certificate_sha256 = "{pin}"\n'
+    )
+    monkeypatch.setattr(battery.ProgramController, "saved_profile", lambda _: {"test": True})
+    monkeypatch.setattr(discovery.ssl, "create_default_context", lambda **_: MagicMock())
+    checked = []
+
+    def matches(address, expected_pin, _context):
+        checked.append(address)
+        return address == "192.168.1.246" and expected_pin == pin
+
+    monkeypatch.setattr(discovery, "matches_device", matches)
+    pilot = battery.ProgramController(path).pilot
+    assert not checked
+    assert pilot.reader_factory(pilot.host).host == "192.168.1.246"
+    assert checked[0] == "192.168.0.244"
+    assert len(checked) == len(set(checked)) <= 510
+    assert all(addr.startswith(("192.168.0.", "192.168.1.")) for addr in checked)
+
+
+@pytest.mark.parametrize(
+    ("host", "cidr"),
+    [
+        ("192.168.0.244", "192.168.0.0/22"),
+        ("192.168.0.244", "192.168.1.0/24"),
+        ("192.168.0.244", "192.168.0.5/23"),
+        ("192.168.0.244", "192.168.0.244"),
+        ("192.168.0.244", 23),
+        ("192.168.0.244", "::1/128"),
+        ("loona.local", "192.168.0.0/23"),
+        ("127.0.0.1", "127.0.0.0/24"),
+        ("8.8.8.8", "8.8.8.0/24"),
+    ],
+)
+def test_invalid_range_fails_before_network_access(monkeypatch, host, cidr):
+    matches = MagicMock()
+    monkeypatch.setattr(discovery, "matches_device", matches)
+    monkeypatch.setattr(discovery.ssl, "create_default_context", MagicMock())
+    with pytest.raises(ValueError):
+        discovery.resolve_device_address(host, "pin", Path("ca.pem"), cidr=cidr)
+    matches.assert_not_called()
+
+
+@pytest.mark.parametrize("host", ["loona.local", "8.8.8.8"])
+def test_without_range_non_local_or_named_host_is_left_to_driver(monkeypatch, host):
+    matches = MagicMock()
+    monkeypatch.setattr(discovery, "matches_device", matches)
+    assert discovery.resolve_device_address(host, "pin", Path("ca.pem")) == host
+    matches.assert_not_called()
