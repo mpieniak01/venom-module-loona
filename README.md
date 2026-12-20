@@ -2,10 +2,23 @@
 
 Moduł udostępnia natywny ekran Loony i montuje wspólny router Loona-Robot w backendzie Venoma.
 
-Moduł 0.3.0 wymaga SDK Loona-Robot 0.2.0. Odczyt `GET /api/loona/v1/status` zwraca jednorazowy `movement_token`, który panel przesyła do `/movements` lub `/program/direction`. W programie nadal obowiązuje także `input_id` kroku. Bez tokenu kierunki pozostają wyłączone.
+Moduł 0.4.0 wymaga SDK Loona-Robot 0.3.0. Odczyt `GET /api/loona/v1/status` zwraca jednorazowy `movement_token`, który panel przesyła do `/movements` lub `/program/direction`. W programie nadal obowiązuje także `input_id` kroku. Bez tokenu kierunki pozostają wyłączone.
 
 Sterownik jest instalowaną paczką Python. Venom tworzy jeden kontroler Loony na czas życia backendu.
 Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozostawia sesję pilota nieaktywną.
+
+## Sterowanie XR
+
+Sesja WebXR używa `POST /api/loona/v1/teleop` z aktywnym pilotem i identyfikatorem jego podglądu.
+Pierwsza próbka `neutral` nie zawiera tokenu ani położenia głowy. Kolejne próbki wymagają jednorazowego tokenu.
+Pole `head` przyjmuje wartości 300–550 dla `neutral`, `hold` i `move`. SDK 0.3.0 wysyła ustawienie głowy
+i prędkość w jednej ramce. Przy zwykłym STOP w tej samej sesji zachowuje ostatnią wysłaną pozycję.
+
+Jazda trwa przy kolejnych ważnych próbkach, z nadzorem do 350 ms od wydania poprzedniego tokenu
+i do 300 ms od zmiany numeru klatki. Odczyt baterii musi mieć najwyżej 30 s i wskazywać co najmniej 20%.
+Zmiana kierunku podstawowego wymaga STOP i nowej próbki `neutral`. HTTP 409 z `TELEOP_NEUTRAL` po STOP
+oznacza, że trzeba poczekać na gotowość i ponowić samą próbkę neutralną. Inne błędy nie zezwalają na ruch.
+Potwierdzenie API oznacza przyjęcie polecenia przez pilota. Stan napędu i kąt kamery wymagają obserwacji.
 
 ## Instalacja i konfiguracja
 
@@ -18,14 +31,14 @@ cd /home/ubuntu/venom/modules/venom-module-loona
 ln -sT ../../web-next/node_modules node_modules
 ```
 W środowisku Venoma zainstaluj sprawdzone paczki obu repozytoriów. Moduł
-wymaga `loona-robot[http]==0.2.0`. Przykład instalacji przygotowanych wheelów
+wymaga `loona-robot[http]==0.3.0`. Przykład instalacji przygotowanych wheelów
 z lokalnego katalogu:
 
 ```bash
 VENOM=/home/ubuntu/venom
 WHEELS=/ścieżka/do/wheeli
 "$VENOM/.venv/bin/python" -m pip install --no-index --find-links "$WHEELS" \
-  "$WHEELS/venom_module_loona-0.3.0-py3-none-any.whl"
+  "$WHEELS/venom_module_loona-0.4.0-py3-none-any.whl"
 ```
 
 Umieść w tym katalogu wheel `loona-robot` oraz ewentualne zależności, których

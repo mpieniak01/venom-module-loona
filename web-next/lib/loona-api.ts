@@ -55,6 +55,7 @@ export interface LoonaStatus {
   busy: boolean;
   readings: LoonaReadings | null;
   media: LoonaMediaStatus | null;
+  media_stopping?: boolean;
   events: LoonaEvent[];
   drive_state: "unknown" | "moving" | "stop_sent";
   pose?: Record<LoonaPoseAxis, number> | null;
