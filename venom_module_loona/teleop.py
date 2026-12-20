@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 MIN_BATTERY = 20
 LEASE = 0.350
-MAX_RUN = 2.0
+FRAME_TIMEOUT = 0.300
 DIRECTIONS = {
     "forward": ("forward-stop", 270),
     "backward": ("backward-stop", 90),
@@ -50,13 +50,40 @@ class Control:
     speed: int = 0
     angle: int = 0
     steps: object = None
-    limit: float = 0
+    head: int | None = None
+    pose_id: str | None = None
 
 
 class TeleopPilot(Pilot):
     """Reuse the active SDK session, command queue, transport and STOP thread."""
 
     control: Control | None = None
+    _head_owner: tuple[str, str] | None = None
+
+    def _steer_head(self):
+        # The SDK uses the last sent pose for STOP, never a pending target.
+        if not self._head_owner or not self.media or self._head_owner != (self.session_operation, self.media.client_id):
+            return None
+        c = self.control
+        if c and c.operation and c.head is not None:
+            return c.head
+        current = self.pose["left_waist"]
+        return current if 300 <= current <= 550 else None
+
+    def _pulse_deadline(self, pulse, deadline):
+        # Called under the SDK lock, including immediately before each write.
+        if not getattr(pulse, "teleop", False):
+            return deadline
+        c = self.control
+        if (
+            not c
+            or c.operation != pulse.operation["id"]
+            or pulse.interrupt.is_set()
+            or c.session != self.session_operation
+            or not self._healthy(c.media, monotonic())
+        ):
+            return 0.0
+        return c.until
 
     def _stop_pulse(self, robot, pulse):
         if self.control and self.control.operation == pulse.operation["id"]:
@@ -87,7 +114,10 @@ class TeleopPilot(Pilot):
                     raise ValueError("TELEOP_BUSY")
                 else:
                     self.control = None
-            return super().submit(action, message)
+            result = super().submit(action, message)
+            if action not in {"stop", "note"}:
+                self._head_owner = None
+            return result
 
     def _healthy(self, media, now):
         sample = self.readings or {}
@@ -121,6 +151,8 @@ class TeleopPilot(Pilot):
                 raise
 
     def _accept(self, sample, generation, now):
+        if not all(callable(getattr(Pilot, name, None)) for name in ("_pulse_deadline", "_steer_head")):
+            raise ValueError("TELEOP_INCOMPATIBLE_SDK")
         charge = (self.readings or {}).get("battery")
         if charge is not None and charge < MIN_BATTERY:
             raise ValueError("TELEOP_LOW_BATTERY")
@@ -151,14 +183,14 @@ class TeleopPilot(Pilot):
             or c.session != self.session_operation
             or (sample.token and now >= c.until)
             or sample.frame < c.frame
-            or now - c.changed >= 0.300
+            or now - c.changed >= FRAME_TIMEOUT
         ):
             raise ValueError("TELEOP_EXPIRED")
         if sample.frame > c.frame:
             c.changed, c.frame = now, sample.frame
         head_pending = False
         if sample.intent == "move":
-            if not sample.direction or sample.speed < 1 or sample.head is not None:
+            if not sample.direction or sample.speed < 1:
                 raise ValueError("TELEOP_DIRECTION")
             self._drive(c, sample, now)
             state = "moving"
@@ -172,12 +204,10 @@ class TeleopPilot(Pilot):
             ):
                 raise ValueError("TELEOP_RELEASE")
             if sample.head is not None:
-                if sample.intent != "neutral":
-                    raise ValueError("TELEOP_HEAD")
                 if self.pending:
                     head_pending = True
                 elif self.pose["left_waist"] != sample.head:
-                    super().submit(
+                    command = super().submit(
                         "pose",
                         {
                             "axis": "head",
@@ -185,8 +215,12 @@ class TeleopPilot(Pilot):
                             "observed_ready": True,
                         },
                     )
+                    c.pose_id = command["id"]
             c.until = now + LEASE
             state = "ready" if sample.intent == "neutral" else "held"
+        if sample.head is not None and not head_pending:
+            self._head_owner = (c.session, c.media)
+        self.last_seen = now
         c.token, c.issued = str(uuid4()), now
         reply = {"token": c.token, "state": state}
         if head_pending:
@@ -198,10 +232,16 @@ class TeleopPilot(Pilot):
         # Stay inside the selected forward/reverse sector, with a 45 degree arc.
         offset = round(45 * sample.steer / 100)
         angle += offset if sample.direction == "forward" else -offset
-        deadline = min(c.issued + LEASE, c.changed + 0.300)
+        deadline = min(c.issued + LEASE, c.changed + FRAME_TIMEOUT)
         if deadline <= now:
             raise ValueError("TELEOP_EXPIRED")
         if not c.operation:
+            # Merge only this stream's unsent head pose into the first drive
+            # frame. A pending STOP or an unrelated operation always wins.
+            if self.pending and self.pending["action"] == "pose" and self.pending["id"] == c.pose_id:
+                c.head = self.pending["position"]
+                self.set_operation(self.pending, "cancelled", "Pozycja głowy przejęta przez jazdę XR.")
+                self.pending = None
             if self.drive_state != "stop_sent" or self.pending or self.moving:
                 raise ValueError("TELEOP_BUSY")
             token = self._movement_token(now)
@@ -210,16 +250,17 @@ class TeleopPilot(Pilot):
             op = super().submit(
                 action, {"observed_ready": True, "movement_token": token}
             )
-            c.operation, c.direction, c.limit = (
-                op["id"],
-                sample.direction,
-                now + MAX_RUN,
-            )
+            c.operation, c.direction = op["id"], sample.direction
             self._movement_until = min(self._movement_until, deadline)
+        elif sample.direction != c.direction:
+            raise ValueError("TELEOP_RELEASE")
+        elif self.pending and self.pending["id"] == c.operation:
+            # Update the initial target without extending the SDK startup deadline.
+            deadline = min(deadline, self._movement_until)
+            if deadline <= now:
+                raise ValueError("TELEOP_EXPIRED")
         elif (
-            sample.direction != c.direction
-            or now >= c.limit
-            or not self._pulse
+            not self._pulse
             or self._pulse.operation["id"] != c.operation
             or self._pulse.stopped
             or self._pulse.interrupt.is_set()
@@ -229,11 +270,14 @@ class TeleopPilot(Pilot):
             raise ValueError("TELEOP_RELEASE")
         elif c.steps is None:
             raise ValueError("TELEOP_BUSY")
-        elif not c.steps:
-            # One pending sample at most. Only the SDK session loop writes steering frames.
+        else:
+            # Coalesce under the SDK lock, never replay a backlog of old frames.
+            c.steps.clear()
             c.steps.append((now, sample.speed, angle))
+        if sample.head is not None:
+            c.head = sample.head
         c.speed, c.angle = sample.speed, angle
-        c.until = min(c.limit, deadline)
+        c.until = deadline
 
     def _start_pulse(self, robot, command, turn_steps):
         with self.lock:
@@ -251,10 +295,9 @@ class TeleopPilot(Pilot):
             turn_steps.clear()
             turn_steps.append((now, c.speed, c.angle))
             c.steps = turn_steps
-            self.log(
-                f"Teleop · {c.direction} · limit {MAX_RUN:g} s · nadzór {LEASE:g} s"
-            )
-            return c.limit
+            self._pulse.teleop = True
+            self.log(f"Teleop · {c.direction} · nadzór {LEASE:g} s")
+            return c.until
 
     def _watch_pulse(self, robot, pulse):
         with self.lock:

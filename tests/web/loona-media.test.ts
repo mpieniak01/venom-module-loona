@@ -180,3 +180,36 @@ test("closing an opening preview cleans up the peer even if the POST has not ret
   assert.ok(!calls.some((call) => call.endsWith("/events")));
   assert.equal(changes.at(-1)?.phase, "closed");
 });
+
+test("pending camera close blocks opening without retrying or renewing the pilot", async (t) => {
+  replaceGlobal(t, "RTCPeerConnection", class {});
+  replaceGlobal(t, "AudioContext", class {
+    async resume() {}
+    async close() {}
+  });
+  const calls: string[] = [];
+  let pending = true;
+  let detail = "Loona nie potwierdziła jeszcze zamknięcia mediów. Jeśli to trwa, otwórz ponownie sesję pilota.";
+  replaceGlobal(t, "fetch", async (target: string, init?: RequestInit) => {
+    const path = target.replace("/api/loona/v1", "");
+    calls.push((init?.method ?? "GET") + " " + path);
+    if (path === "/status") return Response.json({ media: null, media_stopping: pending || undefined });
+    return Response.json({ detail }, { status: 409 });
+  });
+  async function attempt() {
+    const changes: LoonaMediaState[] = [];
+    const audio = { pause() {} } as HTMLAudioElement;
+    const session = new LoonaMediaSession({} as HTMLVideoElement, audio, state => changes.push(state));
+    await session.start();
+    assert.equal(changes.at(-1)?.phase, "closed");
+    assert.equal(session.connectedPeerId, null);
+    return changes.at(-1)?.issue;
+  }
+  assert.equal(await attempt(), "stopping");
+  assert.deepEqual(calls.splice(0), Array(13).fill("GET /status"));
+  pending = false;
+  assert.equal(await attempt(), "stopping");
+  detail = "Poczekaj na gotową sesję pilota.";
+  assert.equal(await attempt(), "connection");
+  assert.deepEqual(calls, ["GET /status", "POST /media", "GET /status", "POST /media"]);
+});

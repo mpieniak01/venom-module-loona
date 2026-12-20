@@ -151,7 +151,11 @@ def teleop(sample: ControlSample) -> dict:
         try:
             return pilot.submit("teleop", {"sample": sample, "generation": state.generation})
         except (ValueError, RuntimeError) as exc:
-            reason = "TELEOP_LOW_BATTERY" if str(exc) == "TELEOP_LOW_BATTERY" else "TELEOP_LOCKED"
+            known = {
+                "TELEOP_NEUTRAL", "TELEOP_BUSY", "TELEOP_RELEASE", "TELEOP_DIRECTION",
+                "TELEOP_EXPIRED", "TELEOP_NOT_READY", "TELEOP_LOW_BATTERY", "TELEOP_INCOMPATIBLE_SDK",
+            }
+            reason = str(exc) if str(exc) in known else "TELEOP_LOCKED"
             raise HTTPException(status_code=409, detail=reason) from exc
 
 

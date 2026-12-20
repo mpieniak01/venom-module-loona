@@ -1,6 +1,6 @@
 import { LOONA_API_PREFIX, LoonaHttpError, loonaRequest, type LoonaOperation, type LoonaStatus } from "./loona-api";
 
-export type LoonaMediaIssue = "inUse" | "unsupported" | "timeout" | "connection" | "microphone" | "listening";
+export type LoonaMediaIssue = "inUse" | "stopping" | "unsupported" | "timeout" | "connection" | "microphone" | "listening";
 export type LoonaMediaPhase = "opening" | "connecting" | "connected" | "reconnecting" | "closed";
 
 export interface LoonaMediaState {
@@ -114,11 +114,24 @@ export class LoonaMediaSession {
       }
       this.audioContext = new AudioContext();
       void this.audioContext.resume().catch(() => undefined);
-      const initial = await this.request<LoonaStatus>("/status");
+      let initial = await this.request<LoonaStatus>("/status");
+      // Wait out a close in progress. Never retry a POST or replace a live peer.
+      for (let poll = 0; initial.media_stopping && !initial.media && poll < 12; ++poll) {
+        await pause(200, this.signal);
+        initial = await this.request<LoonaStatus>("/status");
+      }
+      if (initial.media_stopping) throw new MediaFailure("stopping");
       if (initial.media) throw new MediaFailure("inUse");
       this.signal.throwIfAborted();
       // Once submitted, a preview may exist on the server even after the UI closes.
-      const operation = await loonaRequest<LoonaOperation>("/media", { method: "POST" });
+      const operation = await loonaRequest<LoonaOperation>("/media", { method: "POST" }).catch((error: unknown) => {
+        // Older pilots omit media_stopping. A close can also race the status read.
+        if (error instanceof LoonaHttpError && error.status === 409 &&
+            error.message.startsWith("Loona nie potwierdziła jeszcze zamknięcia mediów.")) {
+          throw new MediaFailure("stopping");
+        }
+        throw error;
+      });
       const id = await this.waitForPeer(operation.id);
       if (this.signal.aborted) {
         this.notifyClose(id);
