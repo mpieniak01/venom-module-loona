@@ -291,7 +291,7 @@ function LoonaPilot() {
           <Telemetry status={status} language={language} labels={labels} />
         </div>
         <section className={styles.panel} hidden={!programming}>
-          <LoonaProgramming language={language} active={programming} directionPadStyles={directionPadStyles}
+          <LoonaProgramming movementToken={status?.movement_token} language={language} active={programming} directionPadStyles={directionPadStyles}
             generation={pilotActive ? reservation.generation : undefined} />
         </section>
         {!programming && <div className={styles.stack}>
@@ -302,7 +302,7 @@ function LoonaPilot() {
             </Badge>
           }>
             <DirectionPad label={labels.directions} labels={labels} styles={directionPadStyles}
-              enabled={canAct && !folded ? capabilities?.movements ?? [] : []}
+              enabled={canAct && !folded && status?.movement_token ? capabilities?.movements ?? [] : []}
               onDirection={direction => void move(direction)} />
           </Panel>
 

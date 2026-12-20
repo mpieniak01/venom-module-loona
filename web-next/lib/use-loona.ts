@@ -29,6 +29,7 @@ type Command = {
   upload?: NonNullable<ReturnType<typeof displayUpload>>;
 };
 type PendingCommand = {
+  path: string;
   abortObservation: AbortController;
   submission: Promise<LoonaOperation>;
 };
@@ -124,6 +125,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   const verifiedUntil = useRef(0);
   const nextHeartbeat = useRef(0);
   const command = useRef<PendingCommand | null>(null);
+  const movementRevision = useRef(0);
   const stopping = useRef<AbortController | null>(null);
   const previewOwner = useRef<number | null>(null);
 
@@ -184,6 +186,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
           setCapabilities(supported);
           metadataAt = Date.now() + 10_000;
         }
+        const motion = movementRevision.current;
         const revision = reservationRevision.current;
         const [state, currentReservation] = configRef.current ? await Promise.all([
           loonaRequest<LoonaStatus>("/status", { signal }),
@@ -196,8 +199,10 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
         if (revision === reservationRevision.current) applyReservation(currentReservation);
         // A suspended tab can miss heartbeats without observing any network error.
         if (verifiedOwner.current && !isVerified(verifiedOwner.current)) setVerified(false);
-        statusRef.current = state;
-        setStatus(state);
+        const current = state && (motion !== movementRevision.current || stopping.current || command.current?.path === "/movements")
+          ? { ...state, movement_token: null } : state;
+        statusRef.current = current;
+        setStatus(current);
         setConnected(true);
         setPollError(null);
         // An older poll may finish after a POST claims a new session.
@@ -264,6 +269,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     const abortObservation = new AbortController();
     const signal = AbortSignal.any([life.signal, abortObservation.signal]);
     const entry = {
+      path: spec.path,
       abortObservation,
       submission: loonaRequest<LoonaOperation>(spec.path, {
         method: "POST",
@@ -337,6 +343,11 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     const sharedRelease = shared?.phase === "reserved" || shared?.phase === "reserving";
     if (endSession && !sharedRelease && (!isVerified(previousOwner) || !statusRef.current || statusRef.current.phase === "idle")) return;
     stopping.current = life;
+    ++movementRevision.current;
+    if (statusRef.current) {
+      statusRef.current = { ...statusRef.current, movement_token: null };
+      setStatus(statusRef.current);
+    }
     clearPreviewRecovery();
     setBusy(true);
     setCommandError(null);
@@ -344,9 +355,9 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     prior?.abortObservation.abort();
     command.current = null;
     try {
-      // Finish the earlier HTTP submission before STOP so its command cannot arrive later.
-      // Polling for the earlier operation result was already cancelled.
-      if (prior) await prior.submission.catch(() => undefined);
+      // STOP invalidates outstanding movement tokens even if the POST arrives
+      // out of order. Other commands still need ordered submission.
+      if (prior && prior.path !== "/movements") await prior.submission.catch(() => undefined);
       life.signal.throwIfAborted();
       if (endSession && sharedRelease) {
         if (reservationRef.current?.generation !== shared.generation) return;
@@ -369,6 +380,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
       if (!life.signal.aborted) setCommandError(error);
     } finally {
       if (stopping.current === life) {
+        ++movementRevision.current;
         stopping.current = null;
         if (!life.signal.aborted) setBusy(false);
       }
@@ -419,8 +431,9 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   const stop = useCallback(() => interrupt(false), [interrupt]);
 
   const move = useCallback(async (direction: LoonaDirection) => {
-    if (canDrive() && statusRef.current?.posture !== 40000) {
-      await run({ path: "/movements", body: { direction, operator_ready: true } });
+    const movementToken = statusRef.current?.movement_token;
+    if (movementToken && canDrive() && statusRef.current?.posture !== 40000) {
+      await run({ path: "/movements", body: { direction, operator_ready: true, movement_token: movementToken } });
     }
   }, [canDrive, run]);
 

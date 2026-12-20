@@ -4,10 +4,10 @@ from functools import partial
 from time import monotonic
 
 from loona_robot import LoonaController, protocol
-from loona_robot.controller import Pilot
 from loona_robot.transport import Reader
 
 from .discovery import discovery_network, resolve_device_address
+from .teleop import TeleopPilot
 
 
 class BatteryReader(Reader):
@@ -27,7 +27,7 @@ class BatteryReader(Reader):
             self.battery_at = monotonic()
 
 
-class BatteryPilot(Pilot):
+class BatteryPilot(TeleopPilot):
     def update_readings(self, robot, *, received=False):
         super().update_readings(robot, received=received)
         if self.readings is not None:

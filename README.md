@@ -1,6 +1,9 @@
 # Moduł Loony dla Venoma
 
 Moduł udostępnia natywny ekran Loony i montuje wspólny router Loona-Robot w backendzie Venoma.
+
+Moduł 0.3.0 wymaga SDK Loona-Robot 0.2.0. Odczyt `GET /api/loona/v1/status` zwraca jednorazowy `movement_token`, który panel przesyła do `/movements` lub `/program/direction`. W programie nadal obowiązuje także `input_id` kroku. Bez tokenu kierunki pozostają wyłączone.
+
 Sterownik jest instalowaną paczką Python. Venom tworzy jeden kontroler Loony na czas życia backendu.
 Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozostawia sesję pilota nieaktywną.
 
@@ -15,14 +18,14 @@ cd /home/ubuntu/venom/modules/venom-module-loona
 ln -sT ../../web-next/node_modules node_modules
 ```
 W środowisku Venoma zainstaluj sprawdzone paczki obu repozytoriów. Moduł
-wymaga `loona-robot[http]==0.1.1`. Przykład instalacji przygotowanych wheelów
+wymaga `loona-robot[http]==0.2.0`. Przykład instalacji przygotowanych wheelów
 z lokalnego katalogu:
 
 ```bash
 VENOM=/home/ubuntu/venom
 WHEELS=/ścieżka/do/wheeli
 "$VENOM/.venv/bin/python" -m pip install --no-index --find-links "$WHEELS" \
-  "$WHEELS/venom_module_loona-0.2.1-py3-none-any.whl"
+  "$WHEELS/venom_module_loona-0.3.0-py3-none-any.whl"
 ```
 
 Umieść w tym katalogu wheel `loona-robot` oraz ewentualne zależności, których

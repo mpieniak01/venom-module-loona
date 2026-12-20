@@ -40,6 +40,7 @@ class FakeController:
             "mode": 1000 if self.phase == "active" else None,
             "posture": 50000 if self.phase == "active" else None,
             "busy": False,
+            "movement_token": "t" * 36,
             "media": None,
             "events": [],
             "drive_state": "unknown",
@@ -388,13 +389,19 @@ def test_direction_program_consumes_each_input_once(module, monkeypatch):
         token = wait_for_input()
         assert [action for action, _ in controller.commands] == ["open", "stop", "stop"]
         direction = {"input_id": token, "direction": "left"}
+        assert client.post(route + "/program/direction", json=direction, headers=headers).status_code == 422
+        direction["movement_token"] = "m" * 36
+        status = controller.status
+        with monkeypatch.context() as legacy:
+            legacy.setattr(controller, "status", lambda **kw: {**status(**kw), "movement_token": None})
+            assert client.post(route + "/program/direction", json=direction, headers=headers).status_code == 409
         assert client.post(route + "/program/direction", json=direction, headers=headers).status_code == 202
         assert client.post(route + "/program/direction", json=direction, headers=headers).status_code == 409
-        assert controller.commands.count(("opposite-turn-stop", {"observed_ready": True})) == 1
+        assert controller.commands.count(("opposite-turn-stop", {"observed_ready": True, "movement_token": "m" * 36})) == 1
         next_token = wait_for_input(token)
         assert client.post(route + "/stop", headers=headers).status_code == 202
         assert client.post(
-            route + "/program/direction", json={"input_id": next_token, "direction": "forward"}, headers=headers
+            route + "/program/direction", json={**direction, "input_id": next_token, "direction": "forward"}, headers=headers
         ).status_code == 409
         assert client.get(route + "/reservation").json()["phase"] == "reserved"
         assert not any(action == "forward-stop" for action, _ in controller.commands)

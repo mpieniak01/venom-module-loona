@@ -42,6 +42,7 @@ class ProgramInput(BaseModel):
 
 class DirectionInput(BaseModel):
     input_id: UUID
+    movement_token: str = Field(min_length=36, max_length=36)
     direction: Literal["forward", "backward", "left", "right"]
 
 
@@ -94,7 +95,12 @@ class LoonaProgram:
             status = self.check_pilot(pilot, reservation, self.direction_generation)
             if status.get("posture") != 50000 or status.get("busy"):
                 raise ValueError("Loona musi stać w normalnej postawie i być gotowa do ruchu.")
-            operation = pilot.submit(MOVEMENT_COMMANDS[request.direction], {"observed_ready": True})
+            if not status.get("movement_token"):
+                raise ValueError("Brak aktualnej zgody na ruch.")
+            operation = pilot.submit(
+                MOVEMENT_COMMANDS[request.direction],
+                {"observed_ready": True, "movement_token": request.movement_token},
+            )
             self.direction_input = None
             self.direction_operation = {**operation, "direction": request.direction}
             return self.snapshot()
