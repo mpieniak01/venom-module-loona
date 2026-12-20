@@ -156,6 +156,7 @@ class TeleopPilot(Pilot):
             raise ValueError("TELEOP_EXPIRED")
         if sample.frame > c.frame:
             c.changed, c.frame = now, sample.frame
+        head_pending = False
         if sample.intent == "move":
             if not sample.direction or sample.speed < 1 or sample.head is not None:
                 raise ValueError("TELEOP_DIRECTION")
@@ -173,7 +174,9 @@ class TeleopPilot(Pilot):
             if sample.head is not None:
                 if sample.intent != "neutral":
                     raise ValueError("TELEOP_HEAD")
-                if not self.pending and self.pose["left_waist"] != sample.head:
+                if self.pending:
+                    head_pending = True
+                elif self.pose["left_waist"] != sample.head:
                     super().submit(
                         "pose",
                         {
@@ -185,7 +188,10 @@ class TeleopPilot(Pilot):
             c.until = now + LEASE
             state = "ready" if sample.intent == "neutral" else "held"
         c.token, c.issued = str(uuid4()), now
-        return {"token": c.token, "state": state}
+        reply = {"token": c.token, "state": state}
+        if head_pending:
+            return {**reply, "head_pending": True}
+        return reply
 
     def _drive(self, c, sample, now):
         action, angle = DIRECTIONS[sample.direction]

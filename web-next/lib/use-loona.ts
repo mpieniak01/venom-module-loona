@@ -125,6 +125,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   const verifiedUntil = useRef(0);
   const nextHeartbeat = useRef(0);
   const command = useRef<PendingCommand | null>(null);
+  const movementRevision = useRef(0);
   const stopping = useRef<AbortController | null>(null);
   const previewOwner = useRef<number | null>(null);
 
@@ -185,6 +186,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
           setCapabilities(supported);
           metadataAt = Date.now() + 10_000;
         }
+        const motion = movementRevision.current;
         const revision = reservationRevision.current;
         const [state, currentReservation] = configRef.current ? await Promise.all([
           loonaRequest<LoonaStatus>("/status", { signal }),
@@ -197,8 +199,10 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
         if (revision === reservationRevision.current) applyReservation(currentReservation);
         // A suspended tab can miss heartbeats without observing any network error.
         if (verifiedOwner.current && !isVerified(verifiedOwner.current)) setVerified(false);
-        statusRef.current = state;
-        setStatus(state);
+        const current = state && (motion !== movementRevision.current || stopping.current || command.current?.path === "/movements")
+          ? { ...state, movement_token: null } : state;
+        statusRef.current = current;
+        setStatus(current);
         setConnected(true);
         setPollError(null);
         // An older poll may finish after a POST claims a new session.
@@ -339,6 +343,11 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     const sharedRelease = shared?.phase === "reserved" || shared?.phase === "reserving";
     if (endSession && !sharedRelease && (!isVerified(previousOwner) || !statusRef.current || statusRef.current.phase === "idle")) return;
     stopping.current = life;
+    ++movementRevision.current;
+    if (statusRef.current) {
+      statusRef.current = { ...statusRef.current, movement_token: null };
+      setStatus(statusRef.current);
+    }
     clearPreviewRecovery();
     setBusy(true);
     setCommandError(null);
@@ -371,6 +380,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
       if (!life.signal.aborted) setCommandError(error);
     } finally {
       if (stopping.current === life) {
+        ++movementRevision.current;
         stopping.current = null;
         if (!life.signal.aborted) setBusy(false);
       }
