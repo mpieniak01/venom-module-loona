@@ -8,12 +8,14 @@ from contextvars import ContextVar
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from loona_robot.http import create_router
+
 from venom_core.api.transport_access import require_operator_request
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
 from ..program import DirectionInput, ProgramInput
 from ..reservation import ReservationState
 from ..service import STATE_NAME, LoonaService, lifespan
+from ..teleop import ControlSample
 
 API_PREFIX = "/api/loona/v1"
 PILOT_PREFIX = "/api/loona/pilot"
@@ -132,6 +134,25 @@ async def change_reservation(request: Request, generation: int | None = None) ->
             return service.reservation.release(service.controller, generation)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post(f"{API_PREFIX}/teleop", tags=["Pilot"])
+def teleop(sample: ControlSample) -> dict:
+    service = bound_service()
+    pilot = service.controller
+    if not pilot or service.configuration != "configured":
+        raise HTTPException(status_code=503, detail="LOONA_DEVICE_NOT_CONFIGURED")
+    with service.program.lock:
+        state = service.reservation.status(pilot)
+        display = pilot.operation(service.display_operation_id) if service.display_operation_id else None
+        if (state.phase != "reserved" or service.program.phase == "running"
+                or display and display["state"] in {"queued", "sent", "confirmed"}):
+            raise HTTPException(status_code=409, detail="TELEOP_NOT_RESERVED")
+        try:
+            return pilot.submit("teleop", {"sample": sample, "generation": state.generation})
+        except (ValueError, RuntimeError) as exc:
+            reason = "TELEOP_LOW_BATTERY" if str(exc) == "TELEOP_LOW_BATTERY" else "TELEOP_LOCKED"
+            raise HTTPException(status_code=409, detail=reason) from exc
 
 
 @router.get(f"{API_PREFIX}/program", tags=["Pilot"])

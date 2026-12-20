@@ -56,6 +56,9 @@ export class LoonaMediaSession {
     talking: false,
   };
   private id: string | null = null;
+  get connectedPeerId() {
+    return this.state.phase === "connected" && this.state.hasVideo ? this.id : null;
+  }
   private peer: RTCPeerConnection | null = null;
   private audioContext: AudioContext | null = null;
   private sender: RTCRtpSender | null = null;

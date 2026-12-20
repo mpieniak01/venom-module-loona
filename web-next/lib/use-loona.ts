@@ -29,6 +29,7 @@ type Command = {
   upload?: NonNullable<ReturnType<typeof displayUpload>>;
 };
 type PendingCommand = {
+  path: string;
   abortObservation: AbortController;
   submission: Promise<LoonaOperation>;
 };
@@ -264,6 +265,7 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     const abortObservation = new AbortController();
     const signal = AbortSignal.any([life.signal, abortObservation.signal]);
     const entry = {
+      path: spec.path,
       abortObservation,
       submission: loonaRequest<LoonaOperation>(spec.path, {
         method: "POST",
@@ -344,9 +346,9 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     prior?.abortObservation.abort();
     command.current = null;
     try {
-      // Finish the earlier HTTP submission before STOP so its command cannot arrive later.
-      // Polling for the earlier operation result was already cancelled.
-      if (prior) await prior.submission.catch(() => undefined);
+      // STOP invalidates outstanding movement tokens even if the POST arrives
+      // out of order. Other commands still need ordered submission.
+      if (prior && prior.path !== "/movements") await prior.submission.catch(() => undefined);
       life.signal.throwIfAborted();
       if (endSession && sharedRelease) {
         if (reservationRef.current?.generation !== shared.generation) return;
@@ -419,8 +421,9 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
   const stop = useCallback(() => interrupt(false), [interrupt]);
 
   const move = useCallback(async (direction: LoonaDirection) => {
-    if (canDrive() && statusRef.current?.posture !== 40000) {
-      await run({ path: "/movements", body: { direction, operator_ready: true } });
+    const movementToken = statusRef.current?.movement_token;
+    if (movementToken && canDrive() && statusRef.current?.posture !== 40000) {
+      await run({ path: "/movements", body: { direction, operator_ready: true, movement_token: movementToken } });
     }
   }, [canDrive, run]);
 

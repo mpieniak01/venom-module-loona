@@ -48,6 +48,7 @@ export interface LoonaEvent {
 }
 
 export interface LoonaStatus {
+  movement_token?: string | null;
   phase: LoonaPhase;
   mode: number | null;
   posture: number | null;

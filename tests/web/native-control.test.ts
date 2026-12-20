@@ -26,7 +26,7 @@ const idle: LoonaStatus = {
   events: [],
   drive_state: "unknown",
 };
-const active: LoonaStatus = { ...idle, phase: "active", mode: 1000, posture: 50000 };
+const active: LoonaStatus = { ...idle, phase: "active", mode: 1000, posture: 50000, movement_token: "t".repeat(36) };
 const reservation = (phase: LoonaReservationPhase) => ({ phase, generation: 1, reason: null });
 const operation = (id: string, state: LoonaOperation["state"]): LoonaOperation => ({
   id,
@@ -116,18 +116,23 @@ test("pose and brightness use the owned pilot session", async (context) => {
   view.unmount();
 });
 
-test("STOP supersedes a pending command and follows its HTTP submission", async (context) => {
+test("STOP does not wait for a pending movement response", async (context) => {
   let state = idle;
   let acceptMove!: (response: Response) => void;
   const submission = new Promise<Response>((resolve) => { acceptMove = resolve; });
-  const calls = mockTransport(context, (path, method) => {
+  const calls = mockTransport(context, (path, method, init) => {
     if (path === "/status") return json(state);
     if (path === "/reservation" && method === "GET") return json(reservation(state.phase === "idle" ? "available" : "reserved"));
     if (path === "/reservation" && method === "POST") {
       state = active;
       return json(reservation("reserved"), 202);
     }
-    if (path === "/movements") return submission;
+    if (path === "/movements") {
+      assert.deepEqual(JSON.parse(String(init?.body)), {
+        direction: "forward", operator_ready: true, movement_token: active.movement_token,
+      });
+      return submission;
+    }
     if (path === "/stop") return json(operation("stop", "completed"), 202);
   });
   const view = renderHook(useLoona);
@@ -142,12 +147,12 @@ test("STOP supersedes a pending command and follows its HTTP submission", async 
     stop = view.result.current.stop();
   });
   assert.equal(calls.filter((call) => call === "POST /movements").length, 1);
-  assert.ok(!calls.includes("POST /stop"));
+  assert.ok(calls.includes("POST /stop"));
   await act(async () => {
     acceptMove(json(operation("move", "sent"), 202));
     await Promise.all([move, stop]);
   });
-  assert.ok(calls.includes("POST /stop"));
+  assert.equal(calls.filter(call => call === "POST /stop").length, 1);
   assert.ok(!calls.includes("GET /operations/move"));
   assert.equal(view.result.current.operation?.id, "stop");
   assert.equal(view.result.current.busy, false);
@@ -423,11 +428,11 @@ test("programming submits one operator direction for the waiting step", async (c
     if (path === "/program") return json({ phase: "running", steps: [], direction_input: "step-token" });
     if (path !== "/program/direction") return;
     assert.equal(method, "POST");
-    assert.deepEqual(JSON.parse(String(init?.body)), { input_id: "step-token", direction: "left" });
+    assert.deepEqual(JSON.parse(String(init?.body)), { input_id: "step-token", direction: "left", movement_token: active.movement_token });
     return json({ phase: "running", steps: [], direction_input: null }, 202);
   });
   await act(async () => {
-    render(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7 }));
+    render(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7, movementToken: active.movement_token }));
   });
   const left = screen.getByRole("button", { name: "Lewo" }) as HTMLButtonElement;
   assert.equal(left.disabled, false);

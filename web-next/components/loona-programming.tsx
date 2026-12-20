@@ -55,7 +55,8 @@ const copy = {
       "left-ear-forward": "Linkes Ohr nach vorn stellen", "right-ear-forward": "Rechtes Ohr nach vorn stellen", "battery-check": "Akku ≥ 20 % voraussetzen", "posture-check": "Normale Haltung voraussetzen" } },
 } as const;
 
-export function LoonaProgramming({ language, generation, active = true, directionPadStyles }: {
+export function LoonaProgramming({ language, generation, active = true, directionPadStyles, movementToken }: {
+  movementToken?: string | null;
   language: Language; generation?: number; active?: boolean; directionPadStyles: DirectionPadStyles;
 }) {
   const t = copy[language];
@@ -71,7 +72,7 @@ export function LoonaProgramming({ language, generation, active = true, directio
   const starting = useRef(false);
   const running = sending || run?.phase === "running";
   const canSendDirection = active && generation !== undefined && !sending && !readError &&
-    run?.phase === "running" && Boolean(run.direction_input);
+    run?.phase === "running" && Boolean(run.direction_input) && Boolean(movementToken);
   const needsInitialStop = plan[0] !== "stop" && plan.some(block => poseBlocks.has(block) || block === "direction");
 
   useEffect(() => {
@@ -128,7 +129,7 @@ export function LoonaProgramming({ language, generation, active = true, directio
     setStartError(undefined);
     try {
       setRun(await loonaRequest<Run>("/program/direction", {
-        method: "POST", body: { input_id: inputId, direction },
+        method: "POST", body: { input_id: inputId, direction, movement_token: movementToken },
       }));
     } catch (problem) {
       setStartError(problem instanceof Error ? problem.message : t.startError);
