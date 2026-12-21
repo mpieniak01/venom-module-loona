@@ -33,6 +33,7 @@ class ControlSample(BaseModel):
     steer: int = Field(default=0, ge=-100, le=100)
     head: int | None = Field(default=None, ge=300, le=550)
     frame: int = Field(gt=0)
+    observation: Literal["camera", "direct"] = "camera"
 
 
 @dataclass
@@ -43,6 +44,7 @@ class Control:
     issued: float
     frame: int
     changed: float
+    observation: Literal["camera", "direct"] = "camera"
     token: str = ""
     until: float = 0
     operation: str | None = None
@@ -172,7 +174,8 @@ class TeleopPilot(Pilot):
             ):
                 raise ValueError("TELEOP_NEUTRAL")
             c = Control(
-                sample.media, generation, self.session_operation, now, sample.frame, now
+                sample.media, generation, self.session_operation, now, sample.frame, now,
+                observation=sample.observation,
             )
             self.control = c
         if (
@@ -183,7 +186,8 @@ class TeleopPilot(Pilot):
             or c.session != self.session_operation
             or (sample.token and now >= c.until)
             or sample.frame < c.frame
-            or now - c.changed >= FRAME_TIMEOUT
+            or c.observation != sample.observation
+            or (c.observation == "camera" and now - c.changed >= FRAME_TIMEOUT)
         ):
             raise ValueError("TELEOP_EXPIRED")
         if sample.frame > c.frame:
@@ -232,7 +236,11 @@ class TeleopPilot(Pilot):
         # Stay inside the selected forward/reverse sector, with a 45 degree arc.
         offset = round(45 * sample.steer / 100)
         angle += offset if sample.direction == "forward" else -offset
-        deadline = min(c.issued + LEASE, c.changed + FRAME_TIMEOUT)
+        # Direct observation changes only the frame deadline. A fresh operator
+        # lease, the same reserved pilot and the same peer are still required.
+        deadline = c.issued + LEASE
+        if c.observation == "camera":
+            deadline = min(deadline, c.changed + FRAME_TIMEOUT)
         if deadline <= now:
             raise ValueError("TELEOP_EXPIRED")
         if not c.operation:
