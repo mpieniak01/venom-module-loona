@@ -4,6 +4,7 @@ import { Camera, Headphones, Mic, VideoOff } from "lucide-react";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { VisionOverlay } from "@/lib/optional-modules/vision";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
@@ -103,11 +104,13 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
   videoOnly?: boolean;
 }) {
   const t = labels[language];
+  const sharedFrame = useRef<HTMLImageElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
   const session = useRef<LoonaMediaSession | null>(null);
   const hadPreview = useRef(false);
   const previewRequested = useRef(false);
+  const [visionEnabled, setVisionEnabled] = useState(false);
   const [sharedRetry, setSharedRetry] = useState<{ peer: string; count: number }>();
 
   const [state, setState] = useState<LoonaMediaState>(disconnected);
@@ -206,8 +209,16 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
       </div>
       <div className={styles.preview}>
         <video ref={video} className={styles.video} autoPlay playsInline muted aria-label={t.video} />
-        {sharedImage && sharedMedia && <Image src={sharedImage} alt={t.video} fill unoptimized className={styles.video}
+        {sharedImage && sharedMedia && <Image ref={sharedFrame} src={sharedImage} alt={t.video} fill unoptimized className={styles.video}
           onError={() => setSharedRetry({ peer: sharedMedia.id, count: retryCount + 1 })} />}
+        <VisionOverlay
+          key={sharedImage ?? "webrtc"}
+          source="loona"
+          active={Boolean(sharedImage) || (active && open && state.phase === "connected" && state.hasVideo)}
+          getFrame={() => sharedImage ? sharedFrame.current : video.current}
+          initialEnabled={visionEnabled}
+          onEnabledChange={setVisionEnabled}
+        />
         {!state.hasVideo && !sharedImage && (
           <div className={styles.placeholder}>
             <VideoOff size={28} aria-hidden="true" />

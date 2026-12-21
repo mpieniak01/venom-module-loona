@@ -1,11 +1,17 @@
 # Moduł Loony dla Venoma
 
+Wymagany host Venom z ABI modułów 1.12.0 (wprowadzone przez integrację Vision). Przed aktualizacją modułu zaktualizuj hosta.
+
 Moduł udostępnia natywny ekran Loony i montuje wspólny router Loona-Robot w backendzie Venoma.
 
 Moduł 0.4.0 wymaga SDK Loona-Robot 0.3.0. Odczyt `GET /api/loona/v1/status` zwraca jednorazowy `movement_token`, który panel przesyła do `/movements` lub `/program/direction`. W programie nadal obowiązuje także `input_id` kroku. Bez tokenu kierunki pozostają wyłączone.
 
 Sterownik jest instalowaną paczką Python. Venom tworzy jeden kontroler Loony na czas życia backendu.
 Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozostawia sesję pilota nieaktywną.
+
+## Venom Vision
+
+Przycisk Vision na aktywnym podglądzie włącza wykrywanie obiektów. Do analizy trafiają klatki z bieżącego obrazu WebRTC lub udostępnionego podglądu. Funkcja wymaga aktywnego modułu Vision w Venomie. Domyślnie jest wyłączona, nie otwiera drugiej sesji z Looną i nie wysyła poleceń sterowania.
 
 ## Sterowanie XR
 
