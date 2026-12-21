@@ -143,16 +143,18 @@ class TeleopPilot(Pilot):
             and 0 <= now - battery_at <= 30
         )
 
-    def control_sample(self, sample: ControlSample, generation: int):
+    def control_sample(self, sample: ControlSample, generation: int, *, allow_direct: bool = False):
         with self.lock:
             try:
-                return self._accept(sample, generation, monotonic())
+                return self._accept(sample, generation, monotonic(), allow_direct=allow_direct)
             except (ValueError, RuntimeError):
                 if self.control:
                     self.submit_interrupt("stop")
                 raise
 
-    def _accept(self, sample, generation, now):
+    def _accept(self, sample, generation, now, *, allow_direct=False):
+        if sample.observation == "direct" and not allow_direct:
+            raise ValueError("TELEOP_DIRECT_DENIED")
         if not all(callable(getattr(Pilot, name, None)) for name in ("_pulse_deadline", "_steer_head")):
             raise ValueError("TELEOP_INCOMPATIBLE_SDK")
         charge = (self.readings or {}).get("battery")

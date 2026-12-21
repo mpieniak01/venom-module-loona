@@ -39,7 +39,7 @@ def stream(rig):
             media=pilot.media.client_id, token=token, operator_ready=True,
             intent=intent, frame=frame, **kwargs,
         )
-        return pilot.control_sample(sample, 3)
+        return pilot.control_sample(sample, 3, allow_direct=True)
 
     return send
 
@@ -77,3 +77,18 @@ def test_observation_bound_to_session(rig, stream, start, end):
     with pytest.raises(ValueError, match="TELEOP_EXPIRED"):
         stream(token, observation=end)
     assert pilot.pending["action"] == "stop"
+
+
+def test_direct_requires_server_permission_on_each_sample(rig, stream):
+    pilot, _ = rig
+    sample = teleop.ControlSample(
+        media=pilot.media.client_id, operator_ready=True, intent="neutral",
+        frame=1, token="", observation="direct",
+    )
+    with pytest.raises(ValueError, match="TELEOP_DIRECT_DENIED"):
+        pilot.control_sample(sample, 3)
+    assert pilot.control is None
+    token = stream(observation="direct")["token"]
+    with pytest.raises(ValueError, match="TELEOP_DIRECT_DENIED"):
+        pilot.control_sample(sample.model_copy(update={"token": token}), 3)
+    assert pilot.control is None

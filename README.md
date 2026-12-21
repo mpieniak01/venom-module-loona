@@ -16,6 +16,7 @@ i prędkość w jednej ramce. Przy zwykłym STOP w tej samej sesji zachowuje ost
 
 Jazda trwa przy kolejnych ważnych próbkach, z nadzorem do 350 ms od wydania poprzedniego tokenu
 i domyślnie do 300 ms od zmiany numeru klatki (`observation="camera"`).
+Tryb bezpośredni wymaga rezerwacji z lokalnego panelu PC oraz lokalnego połączenia przy każdej próbce. Wejście LAN i przeglądarka Questa korzystają z kamery. Ponowienie rezerwacji nie zmienia jej uprawnień.
 W sesji PC z obserwacją robota na miejscu (`observation="direct"`) przerwa w dopływie klatek nie kończy ruchu.
 Wybór jest stały od pierwszej próbki. W obu trybach obowiązują ta sama rezerwacja, aktywna sesja mediów,
 kontrola kolejności i czas ważności poleceń. Odczyt baterii musi mieć najwyżej 30 s i wskazywać co najmniej 20%.

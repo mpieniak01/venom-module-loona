@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from loona_robot.http import create_router
 
-from venom_core.api.transport_access import require_operator_request
+from venom_core.api.transport_access import is_localhost_request, require_operator_request
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
 from ..program import DirectionInput, ProgramInput
@@ -105,6 +105,17 @@ def bound_service() -> LoonaService:
     return service
 
 
+def _local_panel(request: Request) -> bool:
+    # Venom marks the shared LAN listener even when its TCP peer is loopback.
+    # USB reverse also reaches localhost. Exclude headset browsers there.
+    agent = request.headers.get("user-agent", "").lower()
+    return (
+        is_localhost_request(request)
+        and request.url.hostname in {"localhost", "127.0.0.1", "::1"}
+        and not any(marker in agent for marker in ("oculus", "quest", "android"))
+    )
+
+
 @router.get(f"{API_PREFIX}/reservation", response_model=ReservationState, tags=["Pilot"])
 async def reservation_status() -> ReservationState:
     service = bound_service()
@@ -125,7 +136,7 @@ async def change_reservation(request: Request, generation: int | None = None) ->
         raise HTTPException(status_code=503, detail={"reason_code": "LOONA_DEVICE_NOT_CONFIGURED"})
     try:
         if request.method == "POST":
-            return service.reservation.reserve(service.controller)
+            return service.reservation.reserve(service.controller, local_panel=_local_panel(request))
         if generation is None:
             raise HTTPException(status_code=422, detail="Podaj generację rezerwacji.")
         with service.program.lock:
@@ -137,7 +148,7 @@ async def change_reservation(request: Request, generation: int | None = None) ->
 
 
 @router.post(f"{API_PREFIX}/teleop", tags=["Pilot"])
-def teleop(sample: ControlSample) -> dict:
+def teleop(sample: ControlSample, request: Request) -> dict:
     service = bound_service()
     pilot = service.controller
     if not pilot or service.configuration != "configured":
@@ -149,10 +160,15 @@ def teleop(sample: ControlSample) -> dict:
                 or display and display["state"] in {"queued", "sent", "confirmed"}):
             raise HTTPException(status_code=409, detail="TELEOP_NOT_RESERVED")
         try:
-            return pilot.submit("teleop", {"sample": sample, "generation": state.generation})
+            message = {"sample": sample, "generation": state.generation}
+            if sample.observation == "direct":
+                message["allow_direct"] = (
+                    _local_panel(request) and service.reservation.permits_direct(state.generation)
+                )
+            return pilot.submit("teleop", message)
         except (ValueError, RuntimeError) as exc:
             known = {
-                "TELEOP_NEUTRAL", "TELEOP_BUSY", "TELEOP_RELEASE", "TELEOP_DIRECTION",
+                "TELEOP_DIRECT_DENIED", "TELEOP_NEUTRAL", "TELEOP_BUSY", "TELEOP_RELEASE", "TELEOP_DIRECTION",
                 "TELEOP_EXPIRED", "TELEOP_NOT_READY", "TELEOP_LOW_BATTERY", "TELEOP_INCOMPATIBLE_SDK",
             }
             reason = str(exc) if str(exc) in known else "TELEOP_LOCKED"
