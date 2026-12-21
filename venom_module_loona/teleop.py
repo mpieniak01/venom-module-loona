@@ -33,6 +33,7 @@ class ControlSample(BaseModel):
     steer: int = Field(default=0, ge=-100, le=100)
     head: int | None = Field(default=None, ge=300, le=550)
     frame: int = Field(gt=0)
+    observation: Literal["camera", "direct"] = "camera"
 
 
 @dataclass
@@ -43,6 +44,7 @@ class Control:
     issued: float
     frame: int
     changed: float
+    observation: Literal["camera", "direct"] = "camera"
     token: str = ""
     until: float = 0
     operation: str | None = None
@@ -141,16 +143,18 @@ class TeleopPilot(Pilot):
             and 0 <= now - battery_at <= 30
         )
 
-    def control_sample(self, sample: ControlSample, generation: int):
+    def control_sample(self, sample: ControlSample, generation: int, *, allow_direct: bool = False):
         with self.lock:
             try:
-                return self._accept(sample, generation, monotonic())
+                return self._accept(sample, generation, monotonic(), allow_direct=allow_direct)
             except (ValueError, RuntimeError):
                 if self.control:
                     self.submit_interrupt("stop")
                 raise
 
-    def _accept(self, sample, generation, now):
+    def _accept(self, sample, generation, now, *, allow_direct=False):
+        if sample.observation == "direct" and not allow_direct:
+            raise ValueError("TELEOP_DIRECT_DENIED")
         if not all(callable(getattr(Pilot, name, None)) for name in ("_pulse_deadline", "_steer_head")):
             raise ValueError("TELEOP_INCOMPATIBLE_SDK")
         charge = (self.readings or {}).get("battery")
@@ -172,7 +176,8 @@ class TeleopPilot(Pilot):
             ):
                 raise ValueError("TELEOP_NEUTRAL")
             c = Control(
-                sample.media, generation, self.session_operation, now, sample.frame, now
+                sample.media, generation, self.session_operation, now, sample.frame, now,
+                observation=sample.observation,
             )
             self.control = c
         if (
@@ -183,7 +188,8 @@ class TeleopPilot(Pilot):
             or c.session != self.session_operation
             or (sample.token and now >= c.until)
             or sample.frame < c.frame
-            or now - c.changed >= FRAME_TIMEOUT
+            or c.observation != sample.observation
+            or (c.observation == "camera" and now - c.changed >= FRAME_TIMEOUT)
         ):
             raise ValueError("TELEOP_EXPIRED")
         if sample.frame > c.frame:
@@ -232,7 +238,11 @@ class TeleopPilot(Pilot):
         # Stay inside the selected forward/reverse sector, with a 45 degree arc.
         offset = round(45 * sample.steer / 100)
         angle += offset if sample.direction == "forward" else -offset
-        deadline = min(c.issued + LEASE, c.changed + FRAME_TIMEOUT)
+        # Direct observation changes only the frame deadline. A fresh operator
+        # lease, the same reserved pilot and the same peer are still required.
+        deadline = c.issued + LEASE
+        if c.observation == "camera":
+            deadline = min(deadline, c.changed + FRAME_TIMEOUT)
         if deadline <= now:
             raise ValueError("TELEOP_EXPIRED")
         if not c.operation:

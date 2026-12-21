@@ -38,6 +38,7 @@ class LoonaReservation:
     def __init__(self) -> None:
         self._state = ReservationState(phase="available")
         self._owner: str | None = None
+        self._local_generation: int | None = None
         self._task: asyncio.Task[None] | None = None
 
     def status(self, pilot: PilotController | None) -> ReservationState:
@@ -48,7 +49,11 @@ class LoonaReservation:
                 return ReservationState(phase="other")
         return self._state
 
-    def reserve(self, pilot: PilotController) -> ReservationState:
+    def permits_direct(self, generation: int) -> bool:
+        return bool(self._owner and self._state.phase == "reserved"
+                    and self._state.generation == generation == self._local_generation)
+
+    def reserve(self, pilot: PilotController, *, local_panel: bool = False) -> ReservationState:
         if self._owner is not None:
             if self._state.phase == "releasing":
                 raise ValueError("Poczekaj na zwolnienie Loony.")
@@ -58,6 +63,7 @@ class LoonaReservation:
         operation = pilot.submit("open", {})
         self._owner = operation["id"]
         self._state = ReservationState(phase="reserving", generation=self._state.generation + 1)
+        self._local_generation = self._state.generation if local_panel else None
         self._task = asyncio.create_task(self._maintain(pilot, self._owner))
         return self._state
 

@@ -486,3 +486,23 @@ def test_other_telemetry_does_not_refresh_battery(monkeypatch):
     reader._record_telemetry(battery_frame)
     controller.update_readings(reader, received=True)
     assert controller.status(touch=False)["readings"]["battery_age_seconds"] == 0.0
+
+
+@pytest.mark.parametrize("agent,local", [("Desktop", True), ("OculusBrowser", False)])
+def test_reservation_binds_local_privilege_once(module, monkeypatch, agent, local):
+    from venom_module_loona import reservation
+    from venom_module_loona.api.routes import _local_panel
+    from starlette.requests import Request
+
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    route = "/api/loona/v1/reservation"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        assert client.post(route, headers={"Origin": ORIGIN, "User-Agent": agent}).status_code == 202
+        state = wait_for_reservation(client, "reserved")
+        client.post(route, headers={"Origin": ORIGIN, "User-Agent": "Desktop"})
+        owner = module.state.loona_service.reservation
+        assert owner.permits_direct(state["generation"]) is local
+        assert not owner.permits_direct(state["generation"] + 1)
+    shared = Request({"type": "http", "client": ("127.0.0.1", 50000),
+                      "venom.shared_entry": True, "headers": [(b"host", b"localhost")]})
+    assert not _local_panel(shared)

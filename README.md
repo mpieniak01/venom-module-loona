@@ -15,7 +15,11 @@ Pole `head` przyjmuje wartości 300–550 dla `neutral`, `hold` i `move`. SDK 0.
 i prędkość w jednej ramce. Przy zwykłym STOP w tej samej sesji zachowuje ostatnią wysłaną pozycję.
 
 Jazda trwa przy kolejnych ważnych próbkach, z nadzorem do 350 ms od wydania poprzedniego tokenu
-i do 300 ms od zmiany numeru klatki. Odczyt baterii musi mieć najwyżej 30 s i wskazywać co najmniej 20%.
+i domyślnie do 300 ms od zmiany numeru klatki (`observation="camera"`).
+Tryb bezpośredni wymaga rezerwacji z lokalnego panelu PC oraz lokalnego połączenia przy każdej próbce. Wejście LAN i przeglądarka Questa korzystają z kamery. Ponowienie rezerwacji nie zmienia jej uprawnień.
+W sesji PC z obserwacją robota na miejscu (`observation="direct"`) przerwa w dopływie klatek nie kończy ruchu.
+Wybór jest stały od pierwszej próbki. W obu trybach obowiązują ta sama rezerwacja, aktywna sesja mediów,
+kontrola kolejności i czas ważności poleceń. Odczyt baterii musi mieć najwyżej 30 s i wskazywać co najmniej 20%.
 Zmiana kierunku podstawowego wymaga STOP i nowej próbki `neutral`. HTTP 409 z `TELEOP_NEUTRAL` po STOP
 oznacza, że trzeba poczekać na gotowość i ponowić samą próbkę neutralną. Inne błędy nie zezwalają na ruch.
 Potwierdzenie API oznacza przyjęcie polecenia przez pilota. Stan napędu i kąt kamery wymagają obserwacji.
