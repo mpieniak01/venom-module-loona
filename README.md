@@ -7,6 +7,10 @@ Moduł 0.4.0 wymaga SDK Loona-Robot 0.3.0. Odczyt `GET /api/loona/v1/status` zwr
 Sterownik jest instalowaną paczką Python. Venom tworzy jeden kontroler Loony na czas życia backendu.
 Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozostawia sesję pilota nieaktywną.
 
+## Venom Vision
+
+Przycisk Vision na aktywnym podglądzie włącza wykrywanie obiektów. Do analizy trafiają klatki z bieżącego obrazu WebRTC lub udostępnionego podglądu. Funkcja wymaga aktywnego modułu Vision w Venomie. Domyślnie jest wyłączona, nie otwiera drugiej sesji z Looną i nie wysyła poleceń sterowania.
+
 ## Sterowanie XR
 
 Sesja WebXR używa `POST /api/loona/v1/teleop` z aktywnym pilotem i identyfikatorem jego podglądu.
