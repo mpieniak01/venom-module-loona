@@ -110,6 +110,7 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
   const session = useRef<LoonaMediaSession | null>(null);
   const hadPreview = useRef(false);
   const previewRequested = useRef(false);
+  const [visionEnabled, setVisionEnabled] = useState(false);
   const [sharedRetry, setSharedRetry] = useState<{ peer: string; count: number }>();
 
   const [state, setState] = useState<LoonaMediaState>(disconnected);
@@ -215,6 +216,8 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
           source="loona"
           active={Boolean(sharedImage) || (active && open && state.phase === "connected" && state.hasVideo)}
           getFrame={() => sharedImage ? sharedFrame.current : video.current}
+          initialEnabled={visionEnabled}
+          onEnabledChange={setVisionEnabled}
         />
         {!state.hasVideo && !sharedImage && (
           <div className={styles.placeholder}>

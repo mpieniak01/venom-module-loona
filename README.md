@@ -1,5 +1,7 @@
 # Moduł Loony dla Venoma
 
+Wymagany host Venom z ABI modułów 1.12.0 (wprowadzone przez integrację Vision). Przed aktualizacją modułu zaktualizuj hosta.
+
 Moduł udostępnia natywny ekran Loony i montuje wspólny router Loona-Robot w backendzie Venoma.
 
 Moduł 0.4.0 wymaga SDK Loona-Robot 0.3.0. Odczyt `GET /api/loona/v1/status` zwraca jednorazowy `movement_token`, który panel przesyła do `/movements` lub `/program/direction`. W programie nadal obowiązuje także `input_id` kroku. Bez tokenu kierunki pozostają wyłączone.
