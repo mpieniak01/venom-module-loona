@@ -13,6 +13,35 @@ Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozos
 
 Przycisk Vision na aktywnym podglądzie włącza wykrywanie obiektów. Do analizy trafiają klatki z bieżącego obrazu WebRTC lub udostępnionego podglądu. Funkcja wymaga aktywnego modułu Vision w Venomie. Domyślnie jest wyłączona, nie otwiera drugiej sesji z Looną i nie wysyła poleceń sterowania.
 
+## Pasywny odczyt próbki
+
+W procesie backendu utwórz jeden czytnik dla istniejącego kontrolera. Każde
+wywołanie zwraca najwyżej jedną klatkę. Nie otwiera sesji, nie pobiera tokenu
+ruchu i nie zapisuje obrazu.
+
+```python
+from venom_module_loona.observations import LoonaObservationReader
+
+reader = LoonaObservationReader()
+sample = reader.read(app.state.loona_service.controller, episode_id="ep-01")
+if sample is not None:
+    observation, jpeg = sample.metadata, sample.jpeg
+```
+
+`observation` jest słownikiem zgodnym z `ObservationV1`. Zawiera skrót SHA-256
+przesłanego przez przeglądarkę JPEG (`origin_id`) oraz identyfikatory sesji
+pilota i otwarcia WebRTC w postaci skrótów. Przy dalszych przekształceniach
+obrazu zachowaj pierwotny `origin_id`. Czas `source_ms` pochodzi z publikacji
+w buforze SDK na hoście. `age_floor_ms` pomija wcześniejsze opóźnienie WebRTC,
+kodowania i przesyłania. Ekspozycja pozostaje nieznana. Ocena jakości wymaga
+dekodowania obrazu po stronie odbiorcy.
+
+`None` oznacza brak próbki, m.in. przy zajętej blokadzie, zmianie sesji lub
+bufora, publikacji sprzed co najmniej 2 s, cofnięciu licznika w tej samej
+generacji albo powtórzeniu jednego z 64 ostatnio przyjętych JPEG. Czytnik
+sprawdza granice JPEG i limit 512 KiB. Ponowne zakodowanie obrazu może
+zmienić skrót, dlatego świeżość sceny wymaga niezależnego pomiaru.
+
 ## Sterowanie XR
 
 Sesja WebXR używa `POST /api/loona/v1/teleop` z aktywnym pilotem i identyfikatorem jego podglądu.
