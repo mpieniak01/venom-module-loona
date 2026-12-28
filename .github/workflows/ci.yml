@@ -114,6 +114,15 @@ jobs:
               name: /^(Robot Loona|Loona robot|Loona-Roboter)$/,
             }).waitFor();
             assert.equal(await page.locator("iframe").count(), 0);
+            await page.setViewportSize({ width: 640, height: 900 });
+            await page.getByRole("button", { name: /^(Programowanie|Programming|Programmierung)$/ }).click();
+            const addBlock = page.getByRole("button", { name: /^(Dodaj blok|Add block|Block hinzufügen)$/ });
+            await addBlock.waitFor();
+            const note = page.locator("#loona-note");
+            assert.ok(await addBlock.evaluate((button) =>
+              Boolean(button.compareDocumentPosition(document.querySelector("#loona-note")) & Node.DOCUMENT_POSITION_FOLLOWING)
+            ));
+            assert.ok((await addBlock.boundingBox()).y < (await note.boundingBox()).y);
           } finally {
             await browser.close();
           }

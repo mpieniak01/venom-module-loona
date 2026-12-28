@@ -1,6 +1,7 @@
 .page {
   width: 100%;
   min-width: 0;
+  container: loona / inline-size;
   max-width: 1450px;
   margin: 0 auto;
   padding: 12px 16px 48px;
@@ -76,12 +77,20 @@
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-areas: "camera controls" "telemetry controls";
+  grid-template-rows: auto minmax(0, 1fr);
   align-items: start;
-  gap: 16px;
+  gap: 12px 16px;
   margin-bottom: 16px;
+  --loona-preview-height: clamp(180px, min(34dvh, 37cqw), 400px);
 }
 
-.stack { display: grid; min-width: 0; gap: 16px; }
+.stack { display: flex; flex-direction: column; min-width: 0; gap: 12px; }
+.stack > .panel { flex: none; }
+.cameraPanel { grid-area: camera; }
+.controlStack, .programming { grid-area: controls; }
+.telemetryStack { grid-area: telemetry; }
+.sideOptions { display: grid; align-content: start; min-width: 0; gap: 12px; }
 
 .panel {
   min-width: 0;
@@ -277,8 +286,18 @@
 .range input[aria-disabled="true"] { opacity: .6; }
 .range output { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
-@media (max-width: 1050px) {
-  .grid { grid-template-columns: 1fr; }
+@container loona (max-width: 760px) {
+  .grid { grid-template-columns: 1fr; grid-template-areas: "camera" "controls" "telemetry"; grid-template-rows: auto auto auto; }
+}
+
+@media (min-height: 740px) {
+  @container loona (min-width: 761px) {
+    .grid { height: max(440px, var(--loona-workspace-height, 65dvh)); align-items: stretch; }
+    .stack { min-height: 0; }
+    .sideOptions { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+    .telemetryStack { min-height: 0; }
+    .programming { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  }
 }
 
 @media (max-width: 720px) {

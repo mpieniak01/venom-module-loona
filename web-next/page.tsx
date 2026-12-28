@@ -194,8 +194,14 @@ function LoonaPilot() {
       const top = topBar ? Math.max(0, Number.parseFloat(getComputedStyle(topBar).top) || 0) : 0;
       const height = topBar?.getBoundingClientRect().height ?? 0;
       element.style.setProperty("--loona-toolbar-top", (top + height + 8) + "px");
+      const workspace = element.querySelector<HTMLElement>("[data-loona-workspace]");
+      if (workspace) {
+        element.style.setProperty("--loona-workspace-height", `${Math.max(0, window.innerHeight - workspace.getBoundingClientRect().top - 16)}px`);
+      }
     }
 
+    const header = element.querySelector("header");
+    if (header) resize.observe(header);
     layout.observe(shell, { childList: true });
     update();
     window.addEventListener("resize", update);
@@ -204,6 +210,7 @@ function LoonaPilot() {
       layout.disconnect();
       window.removeEventListener("resize", update);
       element.style.removeProperty("--loona-toolbar-top");
+      element.style.removeProperty("--loona-workspace-height");
     };
   }, []);
   const labels = loonaLabels[language];
@@ -285,16 +292,13 @@ function LoonaPilot() {
           {name}
         </Button>)}
       </nav>
-      <div className={styles.grid}>
-        <div className={styles.stack}>
-          <section className={styles.panel}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} language={language} videoOnly={programming} /></section>
-          <Telemetry status={status} language={language} labels={labels} />
-        </div>
-        <section className={styles.panel} hidden={!programming}>
+      <div className={styles.grid} data-loona-workspace>
+        <section className={`${styles.panel} ${styles.cameraPanel}`}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} language={language} videoOnly={programming} /></section>
+        <section className={`${styles.panel} ${styles.programming}`} hidden={!programming}>
           <LoonaProgramming movementToken={status?.movement_token} language={language} active={programming} directionPadStyles={directionPadStyles}
             generation={pilotActive ? reservation.generation : undefined} />
         </section>
-        {!programming && <div className={styles.stack}>
+        {!programming && <div className={`${styles.stack} ${styles.controlStack}`}>
           <Panel title={labels.controls} action={
             <Badge className={styles.pill} tone={canAct ? "success" : "neutral"}>
               {status?.drive_state === "moving" ? labels.moving :
@@ -306,6 +310,7 @@ function LoonaPilot() {
               onDirection={direction => void move(direction)} />
           </Panel>
 
+          <div className={styles.sideOptions}>
           {(capabilities?.pose || capabilities?.brightness) && (
             <Panel title={labels.poseControls}>
               <div className={styles.poseControls}>
@@ -381,10 +386,14 @@ function LoonaPilot() {
               </Button>
             </div>
           </Panel>
+          </div>
         </div>}
+        <div className={`${styles.sideOptions} ${styles.telemetryStack}`}>
+          <Telemetry status={status} language={language} labels={labels} />
+          <Journal labels={labels} language={language} events={status?.events ?? []}
+            disabled={!connected || configured !== true || busy} addNote={addNote} />
+        </div>
       </div>
-      <Journal labels={labels} language={language} events={status?.events ?? []}
-        disabled={!connected || configured !== true || busy} addNote={addNote} />
       <div className={styles.activity}>
         {configured === false && <p className={styles.notice}>{labels.setupHint}</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}

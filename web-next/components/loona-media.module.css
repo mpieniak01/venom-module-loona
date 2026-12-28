@@ -39,6 +39,8 @@
   display: grid;
   place-items: center;
   min-height: 180px;
+  width: 100%;
+  height: var(--loona-preview-height, auto);
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border: 1px solid var(--ui-border);
