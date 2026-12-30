@@ -506,3 +506,38 @@ def test_reservation_binds_local_privilege_once(module, monkeypatch, agent, loca
     shared = Request({"type": "http", "client": ("127.0.0.1", 50000),
                       "venom.shared_entry": True, "headers": [(b"host", b"localhost")]})
     assert not _local_panel(shared)
+
+
+def test_charging_cycle_keeps_generation_and_adopts_new_owner(monkeypatch):
+    from venom_module_loona import reservation
+
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(reservation, "HEARTBEAT_SECONDS", 0.02)
+
+    async def scenario():
+        pilot = FakeController(None)
+        owner = reservation.LoonaReservation()
+        state = owner.reserve(pilot, local_panel=True)
+        for _ in range(100):
+            if owner.status(pilot).phase == "reserved":
+                break
+            await asyncio.sleep(0.01)
+        assert owner.status(pilot).phase == "reserved"
+        status = pilot.status
+        cycle = {"id": "cycle", "phase": "charging", "session_operation": None}
+        pilot.status = lambda **kwargs: {**status(**kwargs), "charge_cycle": cycle}
+        pilot.phase, pilot.owner = "idle", None
+        await asyncio.sleep(0.05)
+        assert owner.status(pilot).phase == "reserved"
+        with pytest.raises(ValueError):
+            owner.release(pilot, state.generation)
+        pilot.phase, pilot.owner = "active", "recovered"
+        cycle.update(phase="completed", session_operation="recovered")
+        await asyncio.sleep(0.05)
+        assert owner.status(pilot).phase == "reserved"
+        assert owner.status(pilot).generation == state.generation
+        assert owner.permits_direct(state.generation)
+        assert owner.release(pilot, state.generation).phase == "releasing"
+        await owner.close()
+
+    asyncio.run(scenario())

@@ -77,8 +77,6 @@
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  grid-template-areas: "camera controls" "telemetry controls";
-  grid-template-rows: auto minmax(0, 1fr);
   align-items: start;
   gap: 12px 16px;
   margin-bottom: 16px;
@@ -87,10 +85,6 @@
 
 .stack { display: flex; flex-direction: column; min-width: 0; gap: 12px; }
 .stack > .panel { flex: none; }
-.cameraPanel { grid-area: camera; }
-.controlStack, .programming { grid-area: controls; }
-.telemetryStack { grid-area: telemetry; }
-.sideOptions { display: grid; align-content: start; min-width: 0; gap: 12px; }
 
 .panel {
   min-width: 0;
@@ -110,9 +104,8 @@
 }
 .panelTitle {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--text-heading);
   font-size: 17px;
   font-weight: 650;
@@ -185,9 +178,9 @@
   width: 100%;
   min-width: 0;
   min-height: 36px;
-  padding: 6px 10px;
+  padding: 6px 12px;
   border: 1px solid var(--ui-border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--ui-surface);
   color: var(--text-primary);
   font: inherit;
@@ -251,18 +244,15 @@
 }
 
 .displayFeedback {
-  block-size: 4.5rem;
-  overflow: auto;
   margin-top: 8px;
   font-size: 13px;
   color: var(--ui-muted);
 }
 
+.displayFeedback:empty { display: none; }
 .displayFeedback p { margin: 0 0 4px; }
 
 .events {
-  max-height: 220px;
-  overflow: auto;
   margin: 12px 0 0;
   padding: 0;
   list-style: none;
@@ -277,6 +267,7 @@
   font-size: 13px;
 }
 
+.journalToggle { margin-top: 8px; }
 .events time { white-space: nowrap; }
 .events li span { min-width: 0; overflow-wrap: anywhere; }
 .note { display: flex; align-items: end; gap: 8px; }
@@ -287,17 +278,12 @@
 .range output { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
 @container loona (max-width: 760px) {
-  .grid { grid-template-columns: 1fr; grid-template-areas: "camera" "controls" "telemetry"; grid-template-rows: auto auto auto; }
-}
-
-@media (min-height: 740px) {
-  @container loona (min-width: 761px) {
-    .grid { height: max(440px, var(--loona-workspace-height, 65dvh)); align-items: stretch; }
-    .stack { min-height: 0; }
-    .sideOptions { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-    .telemetryStack { min-height: 0; }
-    .programming { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  }
+  .grid { display: flex; flex-direction: column; align-items: stretch; }
+  .leftColumn, .rightColumn { display: contents; }
+  .cameraPanel { order: 0; }
+  .controlStack, .programming { order: 1; }
+  .chargingStack { order: 2; }
+  .telemetryStack { order: 3; }
 }
 
 @media (max-width: 720px) {
@@ -310,3 +296,58 @@
   .header { border-radius: 14px; }
   .brand { gap: 8px; }
 }
+
+.settingsGroup {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.settingsGroup h3 {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-secondary);
+}
+
+.settingsList { margin: 0; }
+.settingsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--ui-border);
+  font-size: 13px;
+}
+.settingsRow:first-child { padding-top: 0; }
+.settingsRow dt { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+.settingsRow dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0 0 0 auto;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.settingsRow dd:has(input), .settingsRow dd:has(select) {
+  flex: 1 1 10rem;
+  max-width: 15rem;
+}
+.settingsRow dd input, .settingsRow dd select { width: 100%; min-width: 0; }
+.settingsRow dd button { flex-shrink: 0; }
+.settingSwitch { display: inline-flex; align-items: center; gap: 8px; }
+.chargeCycle {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  margin: 0 0 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--surface-overlay-soft);
+}
+.chargeCycle p { margin: 0; }
+.chargeCycle button { white-space: normal; min-height: 40px; }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   LoonaHttpError,
+  chargeCycleActive,
   displayUpload,
   loonaRequest,
   type LoonaAction,
@@ -9,6 +10,7 @@ import {
   type LoonaDirection,
   type LoonaOperation,
   type LoonaPoseAxis,
+  type LoonaPrivacyKey,
   type LoonaReservation,
   type LoonaStatus,
 } from "./loona-api";
@@ -392,12 +394,13 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     statusRef.current?.phase === "active" &&
     statusRef.current.mode === PILOT_MODE &&
     !statusRef.current.busy &&
+    !chargeCycleActive(statusRef.current.charge_cycle) &&
     !reservationRef.current.program_running,
   []);
 
   const readStatus = useCallback(async () => {
     const state = statusRef.current;
-    if (state && !state.busy && (state.phase === "idle" || (state.phase === "active" && state.mode === PILOT_MODE &&
+    if (state && !state.busy && !chargeCycleActive(state.charge_cycle) && (state.phase === "idle" || (state.phase === "active" && state.mode === PILOT_MODE &&
         reservationRef.current?.phase === "reserved"))) {
       await run({ path: "/status/refresh" });
     }
@@ -456,6 +459,29 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     return false;
   }, [canDrive, run]);
 
+  const setPrivacy = useCallback(async (key: LoonaPrivacyKey, enabled: boolean) => {
+    if (canDrive() && statusRef.current?.drive_state === "stop_sent") {
+      return run({ path: "/settings/privacy", body: { key, enabled } });
+    }
+    return false;
+  }, [canDrive, run]);
+
+  const setRecharge = useCallback(async (key: string, value: boolean | number) => {
+    if (canDrive() && statusRef.current?.drive_state === "stop_sent") {
+      return run({ path: "/settings/recharge", body: { settings: { [key]: value } } });
+    }
+    return false;
+  }, [canDrive, run]);
+
+  const startCharging = useCallback(() => {
+    if (!canDrive() || statusRef.current?.drive_state !== "stop_sent" || statusRef.current?.media) {
+      return Promise.resolve(false);
+    }
+    return run({ path: "/charging/start", body: { operator_ready: true } });
+  }, [canDrive, run]);
+
+  const cancelCharging = useCallback(() => run({ path: "/charging/cancel" }), [run]);
+
   const showFile = useCallback((file: File) => {
     const upload = displayUpload(file);
     if (!upload || !canDrive()) return Promise.resolve(false);
@@ -478,6 +504,6 @@ export function useLoona(labels: LoonaLabels = loonaLabels.pl) {
     configured, status, reservation, capabilities, connected, loading, busy, displaying: displaying || Boolean(reservation?.displaying), previewRecoveryPending, resumePreview,
     ownsSession: reservation?.phase === "reserved" || sessionState === "verified", checkingSession: sessionState === "checking",
     error: error == null ? null : errorMessage(error, labels), operation,
-    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, showFile, stop, addNote,
+    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, setPrivacy, setRecharge, startCharging, cancelCharging, show, showFile, stop, addNote,
   };
 }
