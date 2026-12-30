@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from threading import Lock
 
 from fastapi import FastAPI
 from loona_robot import LoonaController
@@ -26,6 +27,8 @@ class LoonaService:
     reservation: LoonaReservation = field(default_factory=LoonaReservation)
     display_operation_id: str | None = None
     program: LoonaProgram = field(default_factory=LoonaProgram)
+    camera_control_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    media_admission_lock: Lock = field(default_factory=Lock)
 
     @classmethod
     def load(cls) -> LoonaService:

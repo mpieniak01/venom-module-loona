@@ -220,6 +220,77 @@ def wait_for_reservation(client, phase):
     pytest.fail(f"Expected {phase}, got {state}")
 
 
+@pytest.mark.parametrize("pending_open", [False, True])
+def test_camera_control_stops_media_confirms_privacy_and_keeps_reservation(module, monkeypatch, pending_open):
+    from venom_module_loona import reservation
+
+    monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
+    headers = {"Origin": ORIGIN}
+    route = "/api/loona/v1"
+    with TestClient(module, base_url=ORIGIN, client=("127.0.0.1", 50000)) as client:
+        controller = module.state.loona_service.controller
+        media = {"id": "test-media", "phase": "connected", "frame_age_seconds": 0.1}
+        controls = {"camera": True, "microphone": True}
+        status_orig = controller.status
+        submit_orig = controller.submit
+        pending_reads = 0
+
+        def status(*, touch=True):
+            nonlocal pending_reads
+            result = status_orig(touch=touch)
+            pending = pending_reads > 0
+            pending_reads = max(0, pending_reads - 1)
+            result.update(
+                drive_state="stop_sent",
+                media=None if pending else media or None,
+                media_request_pending=pending,
+                media_stopping=False,
+                readings={"settings": controls.copy(), "age_seconds": 0.5},
+            )
+            return result
+
+        def submit(action, params):
+            result = submit_orig(action, params)
+            if action == "media-close":
+                media.clear()
+            if action == "privacy":
+                controls[params["key"]] = params["enabled"]
+            return result
+
+        monkeypatch.setattr(controller, "status", status)
+        monkeypatch.setattr(controller, "submit", submit)
+        assert client.post(route + "/reservation", headers=headers).status_code == 202
+        reserved = wait_for_reservation(client, "reserved")
+        camera = route + "/camera/control"
+        before = len(controller.commands)
+        state = client.get(camera).json()
+        assert state["controllable"] is True and state["streaming"] is True
+        assert state["media_id"] == "test-media"
+        assert len(controller.commands) == before
+        request = {
+            "key": "camera", "enabled": False,
+            "reservation_generation": reserved["generation"],
+        }
+        stale = client.post(
+            camera, json={**request, "reservation_generation": reserved["generation"] + 1},
+            headers=headers,
+        )
+        assert stale.status_code == 409
+        if pending_open:
+            # The SDK worker has not created the media object yet.
+            pending_reads = 3
+        result = client.post(camera, json=request, headers=headers)
+        assert result.status_code == 200, result.text
+        assert result.json()["enabled"] is False
+        assert result.json()["streaming"] is False
+        assert result.json()["controllable"] is True
+        assert client.get(route + "/reservation").json()["phase"] == "reserved"
+        assert controller.commands[before:] == [
+            ("media-close", {"media_id": "test-media"}),
+            ("privacy", {"key": "camera", "enabled": False}),
+        ]
+
+
 def test_reservation_survives_without_views_and_releases_explicitly(module, monkeypatch):
     from venom_module_loona import reservation
 
