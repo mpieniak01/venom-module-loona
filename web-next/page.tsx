@@ -253,7 +253,7 @@ function LoonaPilot() {
     styles, language, settings: status?.readings?.settings, switches: capabilities?.privacy_switches,
     enabled: canAct && status?.drive_state === "stop_sent", canRead, onRead: readStatus, onSet: setPrivacy,
     recharge: capabilities?.recharge_settings, limits: capabilities?.recharge_limits, cycle: status?.charge_cycle,
-    cycleSupported: capabilities?.charging_cycle, connected,
+    cycleSupported: capabilities?.charging_cycle, connected, busy,
     canStart: canAct && status?.drive_state === "stop_sent" && !status.media && !status.media_stopping,
     onRecharge: setRecharge, onStart: startCharging, onCancel: cancelCharging,
   };

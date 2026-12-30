@@ -453,7 +453,7 @@ test("settings show confirmed values and only allow supported privacy changes in
     switches: ["microphone", "camera"] as ("microphone" | "camera")[],
     enabled: true,
     canRead: true,
-    canStart: true, connected: true, onRecharge: async (key: string, value: boolean | number) => { calls.push([key, value]); return true; },
+    canStart: true, connected: true, busy: false, onRecharge: async (key: string, value: boolean | number) => { calls.push([key, value]); return true; },
     onStart: async () => true, onCancel: async () => true,
     onRead: async () => {},
     onSet: async (key: string, value: boolean) => { calls.push([key, value]); return true; },
@@ -481,6 +481,19 @@ test("settings show confirmed values and only allow supported privacy changes in
   fireEvent.change(priority, { target: { value: "1" } });
   fireEvent.click(screen.getByRole("button", { name: "Zapisz" }));
   assert.deepEqual(calls.at(-1), ["recharge_priority", 1]);
+  const activeCycle = { id: "cycle", phase: "charging" as const, battery: 52, target_battery: 70,
+    mode: null, detail: "Ładowanie", session_operation: null };
+  const cancelProps = { ...chargingProps, section: "charging" as const, cycle: activeCycle,
+    onCancel: async () => { calls.push("cancel"); return true; } };
+  view.rerender(createElement(LoonaSettings, { ...cancelProps, busy: true }));
+  const cancel = screen.getByRole("button", { name: "Przerwij i odzyskaj sesję" }) as HTMLButtonElement;
+  assert.ok(cancel.disabled);
+  fireEvent.click(cancel);
+  assert.equal(calls.includes("cancel"), false);
+  view.rerender(createElement(LoonaSettings, { ...cancelProps, busy: false }));
+  assert.equal(cancel.disabled, false);
+  fireEvent.click(cancel);
+  assert.equal(calls.at(-1), "cancel");
   view.rerender(createElement(LoonaSettings, { ...chargingProps, section: "interaction" }));
   assert.equal(screen.queryByRole("switch", { name: "Automatyczne opuszczanie stacji" }), null);
   assert.equal(screen.queryByRole("button", { name: "Rozpocznij cykl ładowania" }), null);

@@ -122,7 +122,7 @@ function RechargeNumber({ value, range, clock, enabled, label, save, options, fi
 }
 
 export function LoonaSettings({ language, settings, switches, recharge, limits, cycle, cycleSupported, canStart,
-  connected, enabled, canRead, onRead, onSet, onRecharge, onStart, onCancel, styles, section = "all" }: {
+  connected, busy, enabled, canRead, onRead, onSet, onRecharge, onStart, onCancel, styles, section = "all" }: {
   language: keyof typeof copy;
   section?: "all" | "interaction" | "charging";
   styles: Record<string, string>;
@@ -134,6 +134,7 @@ export function LoonaSettings({ language, settings, switches, recharge, limits, 
   cycleSupported?: boolean;
   canStart: boolean;
   connected: boolean;
+  busy: boolean;
   onRecharge: (key: string, value: boolean | number) => Promise<boolean>;
   onStart: () => Promise<boolean>;
   onCancel: () => Promise<boolean>;
@@ -159,7 +160,7 @@ export function LoonaSettings({ language, settings, switches, recharge, limits, 
             <p className={styles.muted}>{text.chargeHint}</p>
             {cycle && <p className={styles.notice} role="status">{language === "pl" ? cycle.detail : cycleLabels[language][cycle.phase]} {cycle.battery != null && `${text.battery}: ${cycle.battery}% / ${cycle.target_battery}%`}</p>}
             {chargeCycleActive(cycle) ? (
-              <Button variant="secondary" disabled={!connected} onClick={() => void onCancel()}>{text.cancel}</Button>
+              <Button variant="secondary" disabled={!connected || busy} onClick={() => void onCancel()}>{text.cancel}</Button>
             ) : (
               <Button variant="secondary" disabled={!canStart || settings?.is_auto_drive_out !== true}
                 onClick={() => { if (window.confirm(text.chargeConfirm)) void onStart(); }}>{text.start}</Button>
