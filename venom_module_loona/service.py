@@ -26,6 +26,7 @@ class LoonaService:
     reservation: LoonaReservation = field(default_factory=LoonaReservation)
     display_operation_id: str | None = None
     program: LoonaProgram = field(default_factory=LoonaProgram)
+    camera_control_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @classmethod
     def load(cls) -> LoonaService:

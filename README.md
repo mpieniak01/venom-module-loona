@@ -13,6 +13,13 @@ Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozos
 
 Przycisk Vision na aktywnym podglądzie włącza wykrywanie obiektów. Do analizy trafiają klatki z bieżącego obrazu WebRTC lub udostępnionego podglądu. Funkcja wymaga aktywnego modułu Vision w Venomie. Domyślnie jest wyłączona, nie otwiera drugiej sesji z Looną i nie wysyła poleceń sterowania.
 
+### Wspólne sterowanie kamerą i prywatnością
+
+Vision i Smart Life odczytują stan z `GET /api/loona/v1/camera/control`.
+Odpowiedź rozróżnia dostępność, potwierdzony stan kamery, świeży obraz, ustawienia prywatności i generację rezerwacji. Zmiana przez `POST /api/loona/v1/camera/control` wymaga aktualnego `reservation_generation`, pola `key` (`camera`, `microphone`, `voice_interaction` albo `ai_draw`) i wartości logicznej `enabled`. Musi istnieć aktywna rezerwacja pilota, potwierdzony STOP i obsługiwane ustawienie.
+
+Wyłączenie kamery lub mikrofonu kończy istniejące WebRTC przed zmianą prywatności, zachowując rezerwację pilota. Włączenie dostępu pozwala ponownie uruchomić podgląd z panelu Loony. API zwraca zaobserwowany stan po potwierdzeniu robota; brak potwierdzenia, zmiana rezerwacji lub zajętość przerywają polecenie.
+
 ## Pasywny odczyt próbki
 
 W procesie backendu utwórz jeden czytnik dla istniejącego kontrolera. Każde

@@ -12,6 +12,7 @@ from loona_robot.http import create_router
 from venom_core.api.transport_access import is_localhost_request, require_operator_request
 from venom_core.core.module_data_policy import ensure_module_mutation_allowed
 
+from ..camera_control import CameraControlRequest, camera_control_status, set_camera_control
 from ..program import DirectionInput, ProgramInput
 from ..reservation import ReservationState
 from ..service import STATE_NAME, LoonaService, lifespan
@@ -69,6 +70,8 @@ class _RequestController:
         service = bound_service()
         if service.controller is None:
             raise HTTPException(status_code=503, detail={"reason_code": "LOONA_DEVICE_NOT_CONFIGURED"})
+        if service.camera_control_lock.locked() and action == "media-open":
+            raise HTTPException(409, "camera_control_busy")
         operation = service.program.manual_submit(service.controller, action, message)
         if action == "blockly-display":
             bound_service().display_operation_id = operation["id"]
@@ -126,6 +129,16 @@ async def reservation_status() -> ReservationState:
         "displaying": bool(display and display["state"] in {"queued", "sent", "confirmed"}),
         "program_running": service.program.snapshot()["phase"] == "running",
     })
+
+
+@router.get(f"{API_PREFIX}/camera/control", tags=["Media"])
+async def camera_control() -> dict:
+    return camera_control_status(bound_service())
+
+
+@router.post(f"{API_PREFIX}/camera/control", tags=["Media"])
+async def change_camera_control(payload: CameraControlRequest) -> dict:
+    return await set_camera_control(bound_service(), payload)
 
 
 @router.post(f"{API_PREFIX}/reservation", response_model=ReservationState, status_code=202, tags=["Pilot"])
