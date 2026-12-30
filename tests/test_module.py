@@ -508,7 +508,8 @@ def test_reservation_binds_local_privilege_once(module, monkeypatch, agent, loca
     assert not _local_panel(shared)
 
 
-def test_charging_cycle_keeps_generation_and_adopts_new_owner(monkeypatch):
+@pytest.mark.parametrize("observe_charging", [True, False])
+def test_charging_cycle_keeps_generation_and_adopts_new_owner(monkeypatch, observe_charging):
     from venom_module_loona import reservation
 
     monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
@@ -524,13 +525,15 @@ def test_charging_cycle_keeps_generation_and_adopts_new_owner(monkeypatch):
             await asyncio.sleep(0.01)
         assert owner.status(pilot).phase == "reserved"
         status = pilot.status
-        cycle = {"id": "cycle", "phase": "charging", "session_operation": None}
+        cycle = {"id": "cycle", "phase": "charging", "session_operation": None,
+                 "previous_session_operation": pilot.owner}
         pilot.status = lambda **kwargs: {**status(**kwargs), "charge_cycle": cycle}
         pilot.phase, pilot.owner = "idle", None
-        await asyncio.sleep(0.05)
-        assert owner.status(pilot).phase == "reserved"
-        with pytest.raises(ValueError):
-            owner.release(pilot, state.generation)
+        if observe_charging:
+            await asyncio.sleep(0.05)
+            assert owner.status(pilot).phase == "reserved"
+            with pytest.raises(ValueError):
+                owner.release(pilot, state.generation)
         pilot.phase, pilot.owner = "active", "recovered"
         cycle.update(phase="completed", session_operation="recovered")
         await asyncio.sleep(0.05)

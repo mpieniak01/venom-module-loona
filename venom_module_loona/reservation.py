@@ -41,7 +41,6 @@ class LoonaReservation:
         self._owner: str | None = None
         self._local_generation: int | None = None
         self._task: asyncio.Task[None] | None = None
-        self._cycle_id: str | None = None
 
     def status(self, pilot: PilotController | None) -> ReservationState:
         if pilot is None:
@@ -82,8 +81,7 @@ class LoonaReservation:
         cycle = pilot.status(touch=False).get("charge_cycle") or {}
         if cycle.get("phase") in CHARGE_ACTIVE:
             raise ValueError("Przerwij cykl ładowania i odzyskaj sesję przed zwolnieniem.")
-        if self._cycle_id == cycle.get("id") and cycle.get("session_operation"):
-            self._owner = cycle["session_operation"]
+        self._adopt_charge_owner(cycle)
         if not pilot.refresh_session(self._owner):
             self._cancel_task()
             self._lose("pilot_lost")
@@ -93,6 +91,12 @@ class LoonaReservation:
         self._state = ReservationState(phase="releasing", generation=self._state.generation)
         self._task = asyncio.create_task(self._wait_until_released(pilot, operation["id"]))
         return self._state
+
+    def _adopt_charge_owner(self, cycle: dict) -> None:
+        if (self._owner and cycle.get("previous_session_operation") == self._owner
+                and cycle.get("phase") in {"completed", "cancelled"}
+                and cycle.get("session_operation")):
+            self._owner = cycle["session_operation"]
 
     async def close(self) -> None:
         task = self._task
@@ -120,16 +124,13 @@ class LoonaReservation:
                 now = loop.time()
                 if self._state.phase == "reserved":
                     cycle = pilot.status(touch=False).get("charge_cycle") or {}
-                    if cycle.get("phase") in CHARGE_ACTIVE:
-                        self._cycle_id = cycle["id"]
+                    if (cycle.get("phase") in CHARGE_ACTIVE
+                            and cycle.get("previous_session_operation") == owner):
                         await asyncio.sleep(POLL_SECONDS)
                         continue
-                    if self._cycle_id and self._cycle_id == cycle.get("id"):
-                        self._cycle_id = None
-                        if not cycle.get("session_operation"):
-                            self._lose("pilot_lost")
-                            return
-                        owner = self._owner = cycle["session_operation"]
+                    self._adopt_charge_owner(cycle)
+                    if self._owner != owner:
+                        owner = self._owner
                         heartbeat_at = now
                 if now >= heartbeat_at:
                     if not pilot.refresh_session(owner):
