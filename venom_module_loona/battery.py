@@ -37,7 +37,9 @@ class BatteryPilot(TeleopPilot):
             self.readings = {**self.readings, "battery_sample_at": robot.battery_at}
 
     def status(self, *, touch=True):
-        status = super().status(touch=touch)
+        with self.lock:
+            status = super().status(touch=touch)
+            status["media_request_pending"] = self.media_request is not None
         if (
             self.camera_device_id
             and status["phase"] == "active"

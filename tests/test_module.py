@@ -220,7 +220,8 @@ def wait_for_reservation(client, phase):
     pytest.fail(f"Expected {phase}, got {state}")
 
 
-def test_camera_control_stops_media_confirms_privacy_and_keeps_reservation(module, monkeypatch):
+@pytest.mark.parametrize("pending_open", [False, True])
+def test_camera_control_stops_media_confirms_privacy_and_keeps_reservation(module, monkeypatch, pending_open):
     from venom_module_loona import reservation
 
     monkeypatch.setattr(reservation, "POLL_SECONDS", 0.01)
@@ -232,12 +233,17 @@ def test_camera_control_stops_media_confirms_privacy_and_keeps_reservation(modul
         controls = {"camera": True, "microphone": True}
         status_orig = controller.status
         submit_orig = controller.submit
+        pending_reads = 0
 
         def status(*, touch=True):
+            nonlocal pending_reads
             result = status_orig(touch=touch)
+            pending = pending_reads > 0
+            pending_reads = max(0, pending_reads - 1)
             result.update(
                 drive_state="stop_sent",
-                media=media or None,
+                media=None if pending else media or None,
+                media_request_pending=pending,
                 media_stopping=False,
                 readings={"settings": controls.copy(), "age_seconds": 0.5},
             )
@@ -270,6 +276,9 @@ def test_camera_control_stops_media_confirms_privacy_and_keeps_reservation(modul
             headers=headers,
         )
         assert stale.status_code == 409
+        if pending_open:
+            # The SDK worker has not created the media object yet.
+            pending_reads = 3
         result = client.post(camera, json=request, headers=headers)
         assert result.status_code == 200, result.text
         assert result.json()["enabled"] is False

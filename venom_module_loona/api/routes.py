@@ -70,8 +70,13 @@ class _RequestController:
         service = bound_service()
         if service.controller is None:
             raise HTTPException(status_code=503, detail={"reason_code": "LOONA_DEVICE_NOT_CONFIGURED"})
-        if service.camera_control_lock.locked() and action == "media-open":
-            raise HTTPException(409, "camera_control_busy")
+        if action == "media-open":
+            # The SDK route runs in a worker thread. Serialize acceptance with
+            # the privacy endpoint's initial snapshot.
+            with service.media_admission_lock:
+                if service.camera_control_lock.locked():
+                    raise HTTPException(409, "camera_control_busy")
+                return service.program.manual_submit(service.controller, action, message)
         operation = service.program.manual_submit(service.controller, action, message)
         if action == "blockly-display":
             bound_service().display_operation_id = operation["id"]

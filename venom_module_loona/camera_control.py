@@ -128,7 +128,8 @@ async def set_camera_control(
 ) -> dict:
     generation = request.reservation_generation
     async with service.camera_control_lock:
-        pilot, status = _require_reservation(service, generation)
+        with service.media_admission_lock:
+            pilot, status = _require_reservation(service, generation)
         if request.key not in camera_control_status(service)["controls"]:
             raise HTTPException(409, "camera_setting_unavailable")
         if status.get("busy"):
@@ -137,6 +138,14 @@ async def set_camera_control(
             # One WebRTC session holds video and audio. Closing it is independent
             # of the reservation and does not issue a motion or pilot-close command.
             if not request.enabled and request.key in {"camera", "microphone"}:
+                # A queued open has no media object until the SDK worker
+                # consumes it. Wait for that handoff before closing.
+                deadline = asyncio.get_running_loop().time() + 8
+                while status.get("media_request_pending"):
+                    if asyncio.get_running_loop().time() >= deadline:
+                        raise HTTPException(504, "camera_confirmation_timeout")
+                    await asyncio.sleep(0.15)
+                    _, status = _require_reservation(service, generation)
                 media = status.get("media")
                 if media:
                     operation = service.program.manual_submit(
