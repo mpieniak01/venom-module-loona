@@ -4,7 +4,7 @@ Wymagany host Venom z ABI modułów 1.12.0 (wprowadzone przez integrację Vision
 
 Moduł udostępnia natywny ekran Loony i montuje wspólny router Loona-Robot w backendzie Venoma.
 
-Moduł 0.4.0 wymaga SDK Loona-Robot 0.3.0. Odczyt `GET /api/loona/v1/status` zwraca jednorazowy `movement_token`, który panel przesyła do `/movements` lub `/program/direction`. W programie nadal obowiązuje także `input_id` kroku. Bez tokenu kierunki pozostają wyłączone.
+Moduł 0.5.0 wymaga SDK Loona-Robot 0.4.0. Odczyt `GET /api/loona/v1/status` zwraca jednorazowy `movement_token`, który panel przesyła do `/movements` lub `/program/direction`. W programie nadal obowiązuje także `input_id` kroku. Bez tokenu kierunki pozostają wyłączone.
 
 Sterownik jest instalowaną paczką Python. Venom tworzy jeden kontroler Loony na czas życia backendu.
 Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozostawia sesję pilota nieaktywną.
@@ -70,14 +70,14 @@ cd /home/ubuntu/venom/modules/venom-module-loona
 ln -sT ../../web-next/node_modules node_modules
 ```
 W środowisku Venoma zainstaluj sprawdzone paczki obu repozytoriów. Moduł
-wymaga `loona-robot[http]==0.3.0`. Przykład instalacji przygotowanych wheelów
+wymaga `loona-robot[http]==0.4.0`. Przykład instalacji przygotowanych wheelów
 z lokalnego katalogu:
 
 ```bash
 VENOM=/home/ubuntu/venom
 WHEELS=/ścieżka/do/wheeli
 "$VENOM/.venv/bin/python" -m pip install --no-index --find-links "$WHEELS" \
-  "$WHEELS/venom_module_loona-0.4.0-py3-none-any.whl"
+  "$WHEELS/venom_module_loona-0.5.0-py3-none-any.whl"
 ```
 
 Umieść w tym katalogu wheel `loona-robot` oraz ewentualne zależności, których
@@ -141,6 +141,26 @@ Ta wersja udostępnia ręczną obsługę i pasywną obserwację. Sterowanie z ro
 pozostaje etapem po uzgodnieniu własności sesji i reakcji na utratę połączenia.
 Tryb samodzielny Loona-Robot wyłącz przed podłączeniem modułu do fizycznego
 urządzenia.
+
+## Ładowanie i automatyczne odzyskiwanie pilota
+
+W ustawieniach Loony można zmienić automatyczne ładowanie, ładowanie przy
+braku interakcji, progi baterii, priorytet, wyjazd po ładowaniu lub przywitaniu
+oraz godziny ciszy. Zapis jest potwierdzany ponownym odczytem robota.
+
+Włącz automatyczny wyjazd, ustaw jego próg i rozpocznij cykl przy zatrzymanym
+pilocie i zamkniętym podglądzie. Potwierdź gotową stację, wolny przejazd
+i nadzór. Sterownik zwalnia pilota, aby firmware mógł dokować autonomicznie.
+Powiedz „Hello Loona, go to charging” lub poczekaj na automatyczne dokowanie.
+Backend utrzymuje rezerwację Venoma, monitoruje tryb ładowania (18000),
+toleruje utratę sieci i po dwóch świeżych odczytach wyjazdu z osiągniętym
+progiem baterii odzyskuje pilota oraz wysyła STOP. Panel pokazuje ostatnią
+potwierdzoną baterię. Cykl działa po zamknięciu strony, gdy backend pozostaje
+uruchomiony. Można go przerwać przyciskiem odzyskania sesji.
+
+Trasy API (pod `/api/loona/v1`) to `POST /settings/recharge`,
+`POST /charging/start` z `operator_ready: true`, `POST /charging/cancel`
+oraz `GET /status`.
 
 ## Lokalna próba JPG i MP4
 

@@ -13,6 +13,7 @@ POLL_SECONDS = 0.2
 OPERATION_TIMEOUT = 20
 PILOT_MODE = 1000
 FAILED_OPERATIONS = {"failed", "cancelled"}
+CHARGE_ACTIVE = {"releasing", "waiting_for_dock", "charging", "recovering"}
 
 ReservationPhase = Literal[
     "unavailable", "available", "other", "reserving", "reserved", "releasing", "lost"
@@ -77,6 +78,10 @@ class LoonaReservation:
                 raise ValueError("Ta sesja nie należy do rezerwacji Venoma.")
             self._state = ReservationState(phase="available", generation=self._state.generation)
             return self._state
+        cycle = pilot.status(touch=False).get("charge_cycle") or {}
+        if cycle.get("phase") in CHARGE_ACTIVE:
+            raise ValueError("Przerwij cykl ładowania i odzyskaj sesję przed zwolnieniem.")
+        self._adopt_charge_owner(cycle)
         if not pilot.refresh_session(self._owner):
             self._cancel_task()
             self._lose("pilot_lost")
@@ -86,6 +91,12 @@ class LoonaReservation:
         self._state = ReservationState(phase="releasing", generation=self._state.generation)
         self._task = asyncio.create_task(self._wait_until_released(pilot, operation["id"]))
         return self._state
+
+    def _adopt_charge_owner(self, cycle: dict) -> None:
+        if (self._owner and cycle.get("previous_session_operation") == self._owner
+                and cycle.get("phase") in {"completed", "cancelled"}
+                and cycle.get("session_operation")):
+            self._owner = cycle["session_operation"]
 
     async def close(self) -> None:
         task = self._task
@@ -111,6 +122,16 @@ class LoonaReservation:
         try:
             while True:
                 now = loop.time()
+                if self._state.phase == "reserved":
+                    cycle = pilot.status(touch=False).get("charge_cycle") or {}
+                    if (cycle.get("phase") in CHARGE_ACTIVE
+                            and cycle.get("previous_session_operation") == owner):
+                        await asyncio.sleep(POLL_SECONDS)
+                        continue
+                    self._adopt_charge_owner(cycle)
+                    if self._owner != owner:
+                        owner = self._owner
+                        heartbeat_at = now
                 if now >= heartbeat_at:
                     if not pilot.refresh_session(owner):
                         self._lose("open_failed" if self._state.phase == "reserving" and not stop else "pilot_lost")

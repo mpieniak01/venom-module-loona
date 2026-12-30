@@ -5,10 +5,12 @@ import { useSearchParams } from "next/navigation";
 import { Bot, Download, RefreshCw, Square } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useLanguage } from "@/lib/i18n";
 import { ControlSlider } from "./components/control-slider";
 import { DirectionPad } from "./components/direction-pad";
 import { LoonaMedia } from "./components/loona-media";
+import { LoonaSettings } from "./components/loona-settings";
 import { LoonaProgramming } from "./components/loona-programming";
 import type { LoonaPoseAxis, LoonaStatus } from "./lib/loona-api";
 import { displayUpload } from "./lib/loona-api";
@@ -94,6 +96,13 @@ function Journal({ labels, language, events, disabled, addNote }: {
   addNote: (text: string) => Promise<boolean>;
 }) {
   const [note, setNote] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const recentEvents = events.slice().reverse();
+  const journalActions = {
+    pl: ["Pokaż wszystkie", "Pokaż ostatnie"],
+    en: ["Show all", "Show recent"],
+    de: ["Alle anzeigen", "Letzte anzeigen"],
+  }[language as "pl" | "en" | "de"];
 
   function download() {
     const url = URL.createObjectURL(new Blob([JSON.stringify(events, null, 2)], { type: "application/json" }));
@@ -119,20 +128,26 @@ function Journal({ labels, language, events, disabled, addNote }: {
       <form className={styles.note} onSubmit={submit}>
         <label htmlFor="loona-note" className={styles.field}>
           <span>{labels.note}</span>
-          <input id="loona-note" className={styles.fieldControl} value={note}
+          <Input id="loona-note" value={note} disabled={disabled}
             maxLength={280} onChange={event => setNote(event.target.value)} />
         </label>
         <Button type="submit" variant="secondary" size="sm" disabled={disabled || !note.trim()}>{labels.saveNote}</Button>
       </form>
       {!events.length ? <p className={styles.empty}>{labels.noEvents}</p> : (
         <ol className={styles.events}>
-          {events.slice().reverse().map(event => (
+          {(expanded ? recentEvents : recentEvents.slice(0, 8)).map(event => (
             <li key={event.id}>
               <time dateTime={event.time}>{timeLabel(event.time, language)}</time>
               <span>{event.message}</span>
             </li>
           ))}
         </ol>
+      )}
+      {events.length > 8 && (
+        <Button className={styles.journalToggle} size="sm" variant="ghost" aria-expanded={expanded}
+          onClick={() => setExpanded(current => !current)}>
+          {expanded ? journalActions[1] : journalActions[0] + " (" + events.length + ")"}
+        </Button>
       )}
     </Panel>
   );
@@ -194,10 +209,6 @@ function LoonaPilot() {
       const top = topBar ? Math.max(0, Number.parseFloat(getComputedStyle(topBar).top) || 0) : 0;
       const height = topBar?.getBoundingClientRect().height ?? 0;
       element.style.setProperty("--loona-toolbar-top", (top + height + 8) + "px");
-      const workspace = element.querySelector<HTMLElement>("[data-loona-workspace]");
-      if (workspace) {
-        element.style.setProperty("--loona-workspace-height", `${Math.max(0, window.innerHeight - workspace.getBoundingClientRect().top - 16)}px`);
-      }
     }
 
     const header = element.querySelector("header");
@@ -210,13 +221,12 @@ function LoonaPilot() {
       layout.disconnect();
       window.removeEventListener("resize", update);
       element.style.removeProperty("--loona-toolbar-top");
-      element.style.removeProperty("--loona-workspace-height");
     };
   }, []);
   const labels = loonaLabels[language];
   const {
     configured, status, reservation, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
-    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, show, showFile, stop, addNote,
+    readStatus, openPilot, closePilot, move, action, setPose, setBrightness, setPrivacy, setRecharge, startCharging, cancelCharging, show, showFile, stop, addNote,
     displaying, previewRecoveryPending, resumePreview,
   } = useLoona(labels);
   const [programming, setProgramming] = useState(false);
@@ -228,16 +238,25 @@ function LoonaPilot() {
   const phase = status?.phase;
   const canOpen = connected && configured === true && phase === "idle" && !busy &&
     (reservation?.phase === "available" || reservation?.phase === "lost");
-  const canClose = connected && !busy && !reservation?.program_running && (reservation?.phase === "reserved" || reservation?.phase === "reserving" ||
+  const chargeActive = Boolean(status?.charge_cycle && ["releasing", "waiting_for_dock", "charging", "recovering"].includes(status.charge_cycle.phase));
+  const canClose = connected && !chargeActive && !busy && !reservation?.program_running && (reservation?.phase === "reserved" || reservation?.phase === "reserving" ||
     (ownsSession && phase !== "idle" && phase !== "reading"));
-  const canStop = connected && Boolean(phase && phase !== "idle" && phase !== "reading");
+  const canStop = connected && (chargeActive || Boolean(phase && phase !== "idle" && phase !== "reading"));
   const pilotActive = connected && reservation?.phase === "reserved" && phase === "active" && status?.mode === 1000;
   const folded = status?.posture === 40000;
-  const controlsEnabled = pilotActive && !reservation.program_running;
+  const controlsEnabled = pilotActive && !chargeActive && !reservation.program_running;
   const controlsBusy = busy || Boolean(status?.busy);
   const canAct = controlsEnabled && !controlsBusy;
   const showNumber = capabilities?.shows.find(number => number === selectedShow) ?? capabilities?.shows[0];
-  const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy;
+  const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy && !chargeActive;
+  const settingsProps = {
+    styles, language, settings: status?.readings?.settings, switches: capabilities?.privacy_switches,
+    enabled: canAct && status?.drive_state === "stop_sent", canRead, onRead: readStatus, onSet: setPrivacy,
+    recharge: capabilities?.recharge_settings, limits: capabilities?.recharge_limits, cycle: status?.charge_cycle,
+    cycleSupported: capabilities?.charging_cycle, connected, busy,
+    canStart: canAct && status?.drive_state === "stop_sent" && !status.media && !status.media_stopping,
+    onRecharge: setRecharge, onStart: startCharging, onCancel: cancelCharging,
+  };
   const connectionText = loading ? labels.loading : configured === false ? labels.notConfigured :
     !connected || !phase ? labels.panelUnavailable :
     reservation?.phase === "lost" ? labels.reservationLost :
@@ -293,105 +312,111 @@ function LoonaPilot() {
         </Button>)}
       </nav>
       <div className={styles.grid} data-loona-workspace>
-        <section className={`${styles.panel} ${styles.cameraPanel}`}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} cameraDeviceId={status?.camera_device_id} language={language} videoOnly={programming} /></section>
-        <section className={`${styles.panel} ${styles.programming}`} hidden={!programming}>
-          <LoonaProgramming movementToken={status?.movement_token} language={language} active={programming} directionPadStyles={directionPadStyles}
-            generation={pilotActive ? reservation.generation : undefined} />
-        </section>
-        {!programming && <div className={`${styles.stack} ${styles.controlStack}`}>
-          <Panel title={labels.controls} action={
-            <Badge className={styles.pill} tone={canAct ? "success" : "neutral"}>
-              {status?.drive_state === "moving" ? labels.moving :
-                status?.drive_state === "stop_sent" ? labels.stopSent : labels.driveUnknown}
-            </Badge>
-          }>
-            <DirectionPad label={labels.directions} labels={labels} styles={directionPadStyles}
-              enabled={canAct && !folded && status?.movement_token ? capabilities?.movements ?? [] : []}
-              onDirection={direction => void move(direction)} />
-          </Panel>
+        <div className={`${styles.stack} ${styles.leftColumn}`}>
+          <section className={`${styles.panel} ${styles.cameraPanel}`}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} cameraDeviceId={status?.camera_device_id} language={language} videoOnly={programming} /></section>
+          <div className={`${styles.stack} ${styles.telemetryStack}`}>
+            <Telemetry status={status} language={language} labels={labels} />
+            {!programming && capabilities?.blockly_display && (
+              <Panel title={labels.displayTitle}>
+                <form className={styles.displayForm} onSubmit={event => {
+                  event.preventDefault();
+                  if (displayFile && validDisplayFile && canAct) {
+                    setDisplayFailed(false);
+                    void showFile(displayFile).then(success => setDisplayFailed(!success));
+                  }
+                }}>
+                  <label className={styles.field}>
+                    <span>{labels.displayFile}</span>
+                    <Input type="file" accept=".jpg,.jpeg,.mp4"
+                      disabled={!canAct} onChange={event => {
+                        setDisplayFailed(false);
+                        setDisplayFile(event.currentTarget.files?.[0]);
+                      }} />
+                  </label>
+                  <Button size="sm" type="submit" disabled={!validDisplayFile || !canAct}>
+                    {displaying ? labels.displaySending : labels.displaySubmit}
+                  </Button>
+                </form>
+                <div className={styles.displayFeedback}>
+                  {!pilotActive && !displaying && <p>{labels.displayRequiresPilot}</p>}
+                  {pilotActive && !canAct && !displaying && <p>{labels.displayBusy}</p>}
+                  {displayFile && !validDisplayFile && <p className={styles.error} role="alert">{labels.displayInvalid}</p>}
+                  {displayFailed && <p className={styles.error} role="alert">{error ?? labels.displayFailed}</p>}
+                </div>
+              </Panel>
+            )}
 
-          <div className={styles.sideOptions}>
-          {(capabilities?.pose || capabilities?.brightness) && (
-            <Panel title={labels.poseControls}>
-              <div className={styles.poseControls}>
-                {poseAxes.map(axis => {
-                  const limits = capabilities.pose?.[axis];
-                  if (!limits) return null;
-                  const value = status?.pose?.[axis] ?? limits.home;
-                  return <ControlSlider key={axis} label={labels[axis]} limits={limits}
-                    confirmed={value} disabled={!controlsEnabled || folded} busy={controlsBusy} className={styles.range}
-                    submit={position => setPose(axis, position)} />;
-                })}
-                {capabilities.brightness && (
-                  <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
-                    confirmed={status?.readings?.brightness ?? null} disabled={!controlsEnabled} busy={controlsBusy} className={styles.range}
-                    submit={setBrightness} />
-                )}
-              </div>
-            </Panel>
-          )}
-
-          {capabilities?.blockly_display && (
-            <Panel title={labels.displayTitle}>
-              <form className={styles.displayForm} onSubmit={event => {
-                event.preventDefault();
-                if (displayFile && validDisplayFile && canAct) {
-                  setDisplayFailed(false);
-                  void showFile(displayFile).then(success => setDisplayFailed(!success));
-                }
-              }}>
-                <label className={styles.field}>
-                  <span>{labels.displayFile}</span>
-                  <input className={styles.fieldControl} type="file" accept=".jpg,.jpeg,.mp4"
-                    disabled={!canAct} onChange={event => {
-                      setDisplayFailed(false);
-                      setDisplayFile(event.currentTarget.files?.[0]);
-                    }} />
-                </label>
-                <Button size="sm" type="submit" disabled={!validDisplayFile || !canAct}>
-                  {displaying ? labels.displaySending : labels.displaySubmit}
-                </Button>
-              </form>
-              <div className={styles.displayFeedback}>
-                {!pilotActive && !displaying && <p>{labels.displayRequiresPilot}</p>}
-                {pilotActive && !canAct && !displaying && <p>{labels.displayBusy}</p>}
-                {displayFile && !validDisplayFile && <p className={styles.error} role="alert">{labels.displayInvalid}</p>}
-                {displayFailed && <p className={styles.error} role="alert">{error ?? labels.displayFailed}</p>}
-              </div>
-            </Panel>
-          )}
-
-          <Panel title={labels.actions}>
-            <div className={styles.actions}>
-              <Button size="sm" variant="secondary" disabled={!canAct || !folded} onClick={() => void action("stand")}>
-                {labels.stand}
-              </Button>
-              {capabilities?.actions.map(({ id }) => (
-                <Button key={id} size="sm" variant="secondary" disabled={!canAct || folded}
-                  onClick={() => void action(id)}>{labels[id]}</Button>
-              ))}
-            </div>
-            <div className={styles.show}>
-              <label className={styles.field}>
-                <span>{labels.showNumber}</span>
-                <select className={styles.fieldControl} value={showNumber ?? ""}
-                  disabled={!canOpen || showNumber === undefined}
-                  onChange={event => setSelectedShow(Number(event.target.value))}>
-                  {capabilities?.shows.map(number => <option key={number} value={number}>{number}</option>)}
-                </select>
-              </label>
-              <Button size="sm" variant="secondary" disabled={!canOpen || showNumber === undefined}
-                onClick={() => { if (showNumber !== undefined && window.confirm(labels.showConfirm)) void show(showNumber, true); }}>
-                {labels.show}
-              </Button>
-            </div>
-          </Panel>
+            <LoonaSettings {...settingsProps} section="interaction" />
           </div>
-        </div>}
-        <div className={`${styles.sideOptions} ${styles.telemetryStack}`}>
-          <Telemetry status={status} language={language} labels={labels} />
-          <Journal labels={labels} language={language} events={status?.events ?? []}
-            disabled={!connected || configured !== true || busy} addNote={addNote} />
+        </div>
+        <div className={`${styles.stack} ${styles.rightColumn}`}>
+          <section className={`${styles.panel} ${styles.programming}`} hidden={!programming}>
+            <LoonaProgramming movementToken={status?.movement_token} language={language} active={programming} directionPadStyles={directionPadStyles}
+              generation={pilotActive ? reservation.generation : undefined} />
+          </section>
+          {!programming && <div className={`${styles.stack} ${styles.controlStack}`}>
+            <Panel title={labels.controls} action={
+              <Badge className={styles.pill} tone={canAct ? "success" : "neutral"}>
+                {status?.drive_state === "moving" ? labels.moving :
+                  status?.drive_state === "stop_sent" ? labels.stopSent : labels.driveUnknown}
+              </Badge>
+            }>
+              <DirectionPad label={labels.directions} labels={labels} styles={directionPadStyles}
+                enabled={canAct && !folded && status?.movement_token ? capabilities?.movements ?? [] : []}
+                onDirection={direction => void move(direction)} />
+            </Panel>
+
+            {(capabilities?.pose || capabilities?.brightness) && (
+              <Panel title={labels.poseControls}>
+                <div className={styles.poseControls}>
+                  {poseAxes.map(axis => {
+                    const limits = capabilities.pose?.[axis];
+                    if (!limits) return null;
+                    const value = status?.pose?.[axis] ?? limits.home;
+                    return <ControlSlider key={axis} label={labels[axis]} limits={limits}
+                      confirmed={value} disabled={!controlsEnabled || folded} busy={controlsBusy} className={styles.range}
+                      submit={position => setPose(axis, position)} />;
+                  })}
+                  {capabilities.brightness && (
+                    <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
+                      confirmed={status?.readings?.brightness ?? null} disabled={!controlsEnabled} busy={controlsBusy} className={styles.range}
+                      submit={setBrightness} />
+                  )}
+                </div>
+              </Panel>
+            )}
+
+            <Panel title={labels.actions}>
+              <div className={styles.actions}>
+                <Button size="sm" variant="secondary" disabled={!canAct || !folded} onClick={() => void action("stand")}>
+                  {labels.stand}
+                </Button>
+                {capabilities?.actions.map(({ id }) => (
+                  <Button key={id} size="sm" variant="secondary" disabled={!canAct || folded}
+                    onClick={() => void action(id)}>{labels[id]}</Button>
+                ))}
+              </div>
+              <div className={styles.show}>
+                <label className={styles.field}>
+                  <span>{labels.showNumber}</span>
+                  <select className={styles.fieldControl} value={showNumber ?? ""}
+                    disabled={!canOpen || showNumber === undefined}
+                    onChange={event => setSelectedShow(Number(event.target.value))}>
+                    {capabilities?.shows.map(number => <option key={number} value={number}>{number}</option>)}
+                  </select>
+                </label>
+                <Button size="sm" variant="secondary" disabled={!canOpen || showNumber === undefined}
+                  onClick={() => { if (showNumber !== undefined && window.confirm(labels.showConfirm)) void show(showNumber, true); }}>
+                  {labels.show}
+                </Button>
+              </div>
+            </Panel>
+          </div>}
+          <div className={styles.chargingStack}><LoonaSettings {...settingsProps} section="charging" /></div>
+          <div className={styles.journalStack}>
+            <Journal labels={labels} language={language} events={status?.events ?? []}
+              disabled={!connected || configured !== true || busy} addNote={addNote} />
+          </div>
         </div>
       </div>
       <div className={styles.activity}>

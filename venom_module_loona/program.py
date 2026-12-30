@@ -118,6 +118,9 @@ class LoonaProgram:
     def check_pilot(pilot: PilotController, reservation: LoonaReservation, generation: int) -> dict:
         state = reservation.status(pilot)
         status = pilot.status(touch=False)
+        cycle = status.get("charge_cycle") or {}
+        if cycle.get("phase") in {"releasing", "waiting_for_dock", "charging", "recovering"}:
+            raise ValueError("Trwa cykl ładowania.")
         if state.phase != "reserved" or state.generation != generation or status["phase"] != "active" or status["mode"] != 1000:
             raise ValueError("Utracono aktywną rezerwację pilota.")
         return status

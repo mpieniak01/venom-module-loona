@@ -24,11 +24,15 @@ export interface LoonaOperation {
   detail: string | null;
 }
 
+export type LoonaPrivacyKey = "camera" | "microphone" | "voice_interaction" | "ai_draw";
+export type LoonaDeviceSettings = Record<string, boolean | number | string>;
+
 export interface LoonaReadings {
   battery: number | null;
   firmware: string | null;
   volume: number | null;
   brightness?: number | null;
+  settings?: LoonaDeviceSettings | null;
   mode: number | null;
   posture: number | null;
   time: string;
@@ -47,7 +51,20 @@ export interface LoonaEvent {
   message: string;
 }
 
+export interface LoonaChargeCycle {
+  id: string;
+  phase: "releasing" | "waiting_for_dock" | "charging" | "recovering" | "completed" | "cancelled" | "failed";
+  target_battery: number;
+  battery: number | null;
+  mode: number | null;
+  detail: string;
+  session_operation: string | null;
+}
+export function chargeCycleActive(cycle?: LoonaChargeCycle | null): boolean {
+  return !!cycle && ["releasing", "waiting_for_dock", "charging", "recovering"].includes(cycle.phase);
+}
 export interface LoonaStatus {
+  charge_cycle?: LoonaChargeCycle | null;
   camera_device_id?: string;
   movement_token?: string | null;
   phase: LoonaPhase;
@@ -68,6 +85,10 @@ export interface LoonaCapabilities {
   actions: { id: Exclude<LoonaAction, "stand">; label: string }[];
   pose?: Record<LoonaPoseAxis, LoonaRange & { home: number }>;
   brightness?: LoonaRange;
+  privacy_switches?: LoonaPrivacyKey[];
+  recharge_settings?: string[];
+  recharge_limits?: Record<string, LoonaRange>;
+  charging_cycle?: boolean;
   shows: number[];
   media: { video: boolean; listen: boolean; talk: boolean };
 }

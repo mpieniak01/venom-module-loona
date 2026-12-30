@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { createElement } from "react";
 
 import { LoonaProgramming } from "../../web-next/components/loona-programming";
+import { LoonaSettings } from "../../web-next/components/loona-settings";
 
 import {
   LOONA_API_PREFIX,
@@ -441,4 +442,64 @@ test("programming submits one operator direction for the waiting step", async (c
   assert.equal(left.disabled, true);
   fireEvent.click(left);
   assert.equal(calls.filter(call => call === "POST /program/direction").length, 1);
+});
+
+test("settings show confirmed values and only allow supported privacy changes in a stopped session", () => {
+  const calls: unknown[] = [];
+  const props = {
+    language: "pl" as const,
+    styles: {},
+    settings: { microphone: false, camera: true, is_auto_drive_out: true },
+    switches: ["microphone", "camera"] as ("microphone" | "camera")[],
+    enabled: true,
+    canRead: true,
+    canStart: true, connected: true, busy: false, onRecharge: async (key: string, value: boolean | number) => { calls.push([key, value]); return true; },
+    onStart: async () => true, onCancel: async () => true,
+    onRead: async () => {},
+    onSet: async (key: string, value: boolean) => { calls.push([key, value]); return true; },
+  };
+  const view = render(createElement(LoonaSettings, props));
+  const microphone = screen.getByRole("switch", { name: "Mikrofon" });
+  assert.equal(microphone.getAttribute("aria-checked"), "false");
+  assert.equal(screen.queryByRole("switch", { name: "Automatyczne opuszczanie stacji" }), null);
+  fireEvent.click(microphone);
+  assert.deepEqual(calls, [["microphone", true]]);
+  assert.equal(microphone.getAttribute("aria-checked"), "false");
+  view.rerender(createElement(LoonaSettings, { ...props, settings: { ...props.settings, recharge_battery: 20 },
+    recharge: ["is_auto_drive_out", "recharge_battery"], limits: { recharge_battery: { min: 20, max: 45 } },
+    cycleSupported: true }));
+  assert.ok(screen.getByRole("switch", { name: "Automatyczne opuszczanie stacji" }));
+  const threshold = screen.getByRole("spinbutton", { name: "Próg baterii do ładowania" });
+  fireEvent.change(threshold, { target: { value: "30" } });
+  fireEvent.click(screen.getByRole("button", { name: "Zapisz" }));
+  assert.deepEqual(calls, [["microphone", true], ["recharge_battery", 30]]);
+  const chargingProps = { ...props, settings: { ...props.settings, recharge_priority: 0 },
+    recharge: ["is_auto_drive_out", "recharge_priority"], limits: { recharge_priority: { min: 0, max: 1 } }, cycleSupported: true };
+  view.rerender(createElement(LoonaSettings, { ...chargingProps, section: "charging" }));
+  assert.equal(screen.queryByRole("switch", { name: "Mikrofon" }), null);
+  const priority = screen.getByRole("combobox", { name: "Priorytet ładowania" });
+  fireEvent.change(priority, { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Zapisz" }));
+  assert.deepEqual(calls.at(-1), ["recharge_priority", 1]);
+  const activeCycle = { id: "cycle", phase: "charging" as const, battery: 52, target_battery: 70,
+    mode: null, detail: "Ładowanie", session_operation: null };
+  const cancelProps = { ...chargingProps, section: "charging" as const, cycle: activeCycle,
+    onCancel: async () => { calls.push("cancel"); return true; } };
+  view.rerender(createElement(LoonaSettings, { ...cancelProps, busy: true }));
+  const cancel = screen.getByRole("button", { name: "Przerwij i odzyskaj sesję" }) as HTMLButtonElement;
+  assert.ok(cancel.disabled);
+  fireEvent.click(cancel);
+  assert.equal(calls.includes("cancel"), false);
+  view.rerender(createElement(LoonaSettings, { ...cancelProps, busy: false }));
+  assert.equal(cancel.disabled, false);
+  fireEvent.click(cancel);
+  assert.equal(calls.at(-1), "cancel");
+  view.rerender(createElement(LoonaSettings, { ...chargingProps, section: "interaction" }));
+  assert.equal(screen.queryByRole("switch", { name: "Automatyczne opuszczanie stacji" }), null);
+  assert.equal(screen.queryByRole("button", { name: "Rozpocznij cykl ładowania" }), null);
+  const interactionSwitch = screen.getByRole("switch", { name: "Mikrofon" });
+  view.rerender(createElement(LoonaSettings, { ...props, section: "interaction", enabled: false }));
+  assert.ok((interactionSwitch as HTMLButtonElement).disabled);
+  view.rerender(createElement(LoonaSettings, { ...props, switches: undefined }));
+  assert.equal(screen.queryByRole("switch"), null);
 });
