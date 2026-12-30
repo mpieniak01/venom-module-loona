@@ -347,8 +347,6 @@ function LoonaPilot() {
             )}
 
             <LoonaSettings {...settingsProps} section="interaction" />
-            <Journal labels={labels} language={language} events={status?.events ?? []}
-              disabled={!connected || configured !== true || busy} addNote={addNote} />
           </div>
         </div>
         <div className={`${styles.stack} ${styles.rightColumn}`}>
@@ -415,6 +413,10 @@ function LoonaPilot() {
             </Panel>
           </div>}
           <div className={styles.chargingStack}><LoonaSettings {...settingsProps} section="charging" /></div>
+          <div className={styles.journalStack}>
+            <Journal labels={labels} language={language} events={status?.events ?? []}
+              disabled={!connected || configured !== true || busy} addNote={addNote} />
+          </div>
         </div>
       </div>
       <div className={styles.activity}>

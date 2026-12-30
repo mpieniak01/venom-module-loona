@@ -284,6 +284,7 @@
   .controlStack, .programming { order: 1; }
   .chargingStack { order: 2; }
   .telemetryStack { order: 3; }
+  .journalStack { order: 4; }
 }
 
 @media (max-width: 720px) {
