@@ -1,6 +1,7 @@
 """Track battery freshness independently of the SDK's shared telemetry clock."""
 
 from functools import partial
+from hashlib import sha256
 from time import monotonic
 
 from loona_robot import LoonaController, protocol
@@ -28,6 +29,8 @@ class BatteryReader(Reader):
 
 
 class BatteryPilot(TeleopPilot):
+    camera_device_id: str | None = None
+
     def update_readings(self, robot, *, received=False):
         super().update_readings(robot, received=received)
         if self.readings is not None:
@@ -35,6 +38,13 @@ class BatteryPilot(TeleopPilot):
 
     def status(self, *, touch=True):
         status = super().status(touch=touch)
+        if (
+            self.camera_device_id
+            and status["phase"] == "active"
+            and status["media"]
+            and status["media"]["phase"] == "connected"
+        ):
+            status["camera_device_id"] = self.camera_device_id
         readings = status["readings"]
         if readings is not None:
             sample_at = readings.pop("battery_sample_at", None)
@@ -59,4 +69,7 @@ class ProgramController(LoonaController):
             return reader(address, **options)
 
         pilot = BatteryPilot(host, reader_factory=connect_reader, profile=profile)
+        pilot.camera_device_id = sha256(
+            b"venom-loona-camera\0" + pin.encode("ascii")
+        ).hexdigest()
         return pilot

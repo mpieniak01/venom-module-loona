@@ -48,6 +48,7 @@ export interface LoonaEvent {
 }
 
 export interface LoonaStatus {
+  camera_device_id?: string;
   movement_token?: string | null;
   phase: LoonaPhase;
   mode: number | null;

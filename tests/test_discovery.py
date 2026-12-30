@@ -89,6 +89,22 @@ def test_configured_network_survives_dhcp_change_across_24_boundary(monkeypatch,
     assert all(addr.startswith(("192.168.0.", "192.168.1.")) for addr in checked)
 
 
+def test_camera_identity_is_connection_bound_and_does_not_expose_pin():
+    controller = battery.ProgramController.__new__(battery.ProgramController)
+    controller.config = {}
+    controller.tls = {"ca": Path("ca.pem")}
+    pin = "a" * 64
+    pilot = controller.make_pilot("192.168.1.244", pin, {})
+    assert pilot.camera_device_id != pin
+    assert "camera_device_id" not in pilot.status(touch=False)
+    pilot.phase = "active"
+    pilot.media = MagicMock()
+    pilot.media.status.return_value = {"phase": "connected"}
+    assert pilot.status(touch=False)["camera_device_id"] == pilot.camera_device_id
+    pilot.media.status.return_value = {"phase": "closed"}
+    assert "camera_device_id" not in pilot.status(touch=False)
+
+
 @pytest.mark.parametrize(
     ("host", "cidr"),
     [

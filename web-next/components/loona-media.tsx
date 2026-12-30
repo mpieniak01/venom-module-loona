@@ -94,13 +94,14 @@ const disconnected: LoonaMediaState = {
   talking: false,
 };
 
-export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language, sharedMedia, videoOnly = false }: {
+export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language, sharedMedia, cameraDeviceId, videoOnly = false }: {
   active: boolean;
   displaying: boolean;
   resumePreview: number;
   previewRecoveryPending: boolean;
   language: keyof typeof labels;
   sharedMedia?: { id: string; phase: string; frame_age_seconds: number | null } | null;
+  cameraDeviceId?: string;
   videoOnly?: boolean;
 }) {
   const t = labels[language];
@@ -214,6 +215,8 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
         <VisionOverlay
           key={sharedImage ?? "webrtc"}
           source="loona"
+          deviceId={cameraDeviceId}
+          transportEpoch={sharedMedia?.phase === "connected" ? sharedMedia.id : undefined}
           active={Boolean(sharedImage) || (active && open && state.phase === "connected" && state.hasVideo)}
           getFrame={() => sharedImage ? sharedFrame.current : video.current}
           initialEnabled={visionEnabled}
