@@ -163,7 +163,7 @@ function LoonaPreview() {
       }
     `}</style>
     <LoonaMedia language={language} active={active} displaying={displaying}
-      previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} videoOnly />
+      previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} cameraDeviceId={status?.camera_device_id} videoOnly />
   </section>;
 }
 
@@ -293,7 +293,7 @@ function LoonaPilot() {
         </Button>)}
       </nav>
       <div className={styles.grid} data-loona-workspace>
-        <section className={`${styles.panel} ${styles.cameraPanel}`}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} language={language} videoOnly={programming} /></section>
+        <section className={`${styles.panel} ${styles.cameraPanel}`}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} cameraDeviceId={status?.camera_device_id} language={language} videoOnly={programming} /></section>
         <section className={`${styles.panel} ${styles.programming}`} hidden={!programming}>
           <LoonaProgramming movementToken={status?.movement_token} language={language} active={programming} directionPadStyles={directionPadStyles}
             generation={pilotActive ? reservation.generation : undefined} />
