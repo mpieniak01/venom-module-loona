@@ -28,6 +28,7 @@ export type LoonaPrivacyKey = "camera" | "microphone" | "voice_interaction" | "a
 export type LoonaDeviceSettings = Record<string, boolean | number | string>;
 
 export interface LoonaReadings {
+  battery_age_seconds?: number | null;
   battery: number | null;
   firmware: string | null;
   volume: number | null;

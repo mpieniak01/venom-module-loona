@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useId, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Plus, Play, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { loonaRequest, type LoonaDirection } from "../lib/loona-api";
 import { loonaLabels } from "../lib/loona-labels";
-import { DirectionPad, type DirectionPadStyles } from "./direction-pad";
+import { DirectionPad, type BrakeProps } from "./direction-pad";
 
 const blocks = [
   "stop", "status", "frame", "head", "left-ear-up", "right-ear-up",
@@ -55,9 +56,9 @@ const copy = {
       "left-ear-forward": "Linkes Ohr nach vorn stellen", "right-ear-forward": "Rechtes Ohr nach vorn stellen", "battery-check": "Akku ≥ 20 % voraussetzen", "posture-check": "Normale Haltung voraussetzen" } },
 } as const;
 
-export function LoonaProgramming({ language, generation, active = true, directionPadStyles, movementToken }: {
+export function LoonaProgramming({ language, generation, active = true, movementToken, ...brake }: BrakeProps & {
   movementToken?: string | null;
-  language: Language; generation?: number; active?: boolean; directionPadStyles: DirectionPadStyles;
+  language: Language; generation?: number; active?: boolean;
 }) {
   const t = copy[language];
   const controlsHeadingId = useId();
@@ -150,9 +151,9 @@ export function LoonaProgramming({ language, generation, active = true, directio
     return t.state[value as keyof typeof t.state] ?? value;
   }
 
-  return <section className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold">{t.title}</h2>
+  return <section data-loona-program>
+    <h2 className="font-semibold">{t.title}</h2>
+    <div data-presets>
       <Button size="sm" variant="outline" disabled={running} onClick={() => { setPlan(example); setRepeat(false); }}>
         {t.example}
       </Button>
@@ -166,39 +167,42 @@ export function LoonaProgramming({ language, generation, active = true, directio
       }}>{t.drive}</Button>
     </div>
     <p className="text-sm text-theme-secondary">{t.hint}</p>
-    <section className="space-y-2 rounded-lg border border-theme p-3" aria-labelledby={controlsHeadingId}>
+    <section data-control aria-labelledby={controlsHeadingId}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={controlsHeadingId} className="font-medium">{t.control}</h3>
         <Button size="sm" disabled={generation === undefined || !run || running || !plan.length || needsInitialStop}
-          onClick={() => void start()}>{t.run}</Button>
+          onClick={() => void start()}><Play size={15} aria-hidden />{t.run}</Button>
       </div>
       <p className="text-sm text-theme-secondary">{t.controlHint}</p>
-      <DirectionPad label={t.control} labels={loonaLabels[language]} styles={directionPadStyles}
+      <DirectionPad label={t.control} labels={loonaLabels[language]} {...brake}
         enabled={canSendDirection ? directions : []} onDirection={direction => void sendDirection(direction)} />
     </section>
     {needsInitialStop && <p className="text-sm text-theme-secondary">{t.stopFirst}</p>}
-    <ol className="space-y-2">
-      {plan.map((block, index) => <li key={index} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-theme p-2">
+    <ol data-plan>
+      {plan.map((block, index) => <li key={index}>
         <span>{index + 1}. {t.blocks[block]}</span>
         <div className="flex gap-1">
-          <Button size="sm" variant="ghost" disabled={running || index === 0} onClick={() => reorder(index, -1)}>{t.up}</Button>
-          <Button size="sm" variant="ghost" disabled={running || index === plan.length - 1} onClick={() => reorder(index, 1)}>{t.down}</Button>
-          <Button size="sm" variant="ghost" disabled={running} onClick={() => setPlan(plan.filter((_, i) => i !== index))}>{t.remove}</Button>
+          <Button size="sm" variant="ghost" disabled={running || index === 0} onClick={() => reorder(index, -1)}
+            title={t.up} aria-label={t.up}><ArrowUp size={17} aria-hidden /></Button>
+          <Button size="sm" variant="ghost" disabled={running || index === plan.length - 1} onClick={() => reorder(index, 1)}
+            title={t.down} aria-label={t.down}><ArrowDown size={17} aria-hidden /></Button>
+          <Button size="sm" variant="ghost" disabled={running} onClick={() => setPlan(plan.filter((_, i) => i !== index))}
+            title={t.remove} aria-label={t.remove}><Trash2 size={17} aria-hidden /></Button>
         </div>
       </li>)}
     </ol>
-    <div className="flex flex-wrap items-center gap-2">
-      <select aria-label={t.add} className="rounded border border-theme bg-theme-surface px-2 py-1" value={selected}
+    <div data-add>
+      <select aria-label={t.add} disabled={running || plan.length >= 12} value={selected}
         onChange={event => setSelected(event.target.value as Block)}>
         {blocks.map(block => <option key={block} value={block}>{t.blocks[block]}</option>)}
       </select>
-      <Button size="sm" variant="outline" disabled={running || plan.length >= 12} onClick={() => setPlan([...plan, selected])}>{t.add}</Button>
+      <Button size="sm" variant="outline" disabled={running || plan.length >= 12} onClick={() => setPlan([...plan, selected])}><Plus size={16} aria-hidden />{t.add}</Button>
     </div>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={repeat} disabled={running}
       onChange={event => setRepeat(event.target.checked)} />{t.repeat}</label>
     {readError && <p role="alert" className="text-sm text-theme-secondary">{t.error}</p>}
     {startError && <p role="alert" className="text-sm text-theme-secondary">{startError}</p>}
-    <section aria-label={t.log} className="space-y-2">
+    <section data-log aria-label={t.log} className="space-y-2">
       <h3 className="font-medium">{t.log}</h3>
       <p role="status">{stateLabel(run?.phase ?? "idle")}</p>
       {run?.completed_cycles !== undefined && <p className="text-sm">{t.cycles} {run.completed_cycles}</p>}

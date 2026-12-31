@@ -4,6 +4,7 @@ import { afterEach, test, type TestContext } from "node:test";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 
+import { DirectionPad } from "../../web-next/components/direction-pad";
 import { LoonaProgramming } from "../../web-next/components/loona-programming";
 import { LoonaSettings } from "../../web-next/components/loona-settings";
 
@@ -343,9 +344,45 @@ for (const scenario of ["restore", "existing", "status-retry", "stop-during-retr
   });
 }
 
-const directionPadStyles = {
-  pad: "pad", arrow: "arrow", forward: "forward", backward: "backward", right: "right", left: "left",
-};
+const brake = { onStop: () => {}, stopDisabled: true };
+
+test("the centre brake remains independent of movement permissions", () => {
+  const commands: string[] = [];
+  const props = {
+    label: "Pilot", labels: loonaLabels.pl, enabled: [] as const,
+    onDirection: (direction: string) => commands.push(direction),
+    onStop: () => commands.push("stop"), stopDisabled: true,
+  };
+  const view = render(createElement(DirectionPad, props));
+  const stop = screen.getByRole("button", { name: "STOP" }) as HTMLButtonElement;
+  assert.equal(stop.style.gridRow, "2");
+  assert.equal(stop.style.gridColumn, "2");
+  assert.equal(stop.disabled, true);
+  fireEvent.click(stop);
+  view.rerender(createElement(DirectionPad, { ...props, stopDisabled: false }));
+  assert.equal(stop.disabled, false);
+  fireEvent.click(screen.getByRole("button", { name: "Lewo" }));
+  fireEvent.click(stop);
+  assert.deepEqual(commands, ["stop"]);
+});
+
+test("the centre brake cancels the running program without submitting a direction", async (context) => {
+  const calls = mockTransport(context, path => {
+    if (path === "/program") return json({ phase: "running", steps: [], direction_input: "step-token" });
+    if (path === "/status") return json(active);
+    if (path === "/reservation") return json({ ...reservation("reserved"), program_running: true });
+    if (path === "/stop") return json(operation("stop", "completed"));
+  });
+  const session = renderHook(useLoona);
+  await waitFor(() => assert.equal(session.result.current.reservation?.program_running, true));
+  render(createElement(LoonaProgramming, {
+    language: "pl", generation: 1, movementToken: active.movement_token,
+    onStop: () => void session.result.current.stop(), stopDisabled: false,
+  }));
+  await waitFor(() => assert.equal((screen.getByRole("button", { name: "Lewo" }) as HTMLButtonElement).disabled, false));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "STOP" })); });
+  assert.deepEqual(calls.filter(call => call.startsWith("POST ")), ["POST /stop"]);
+});
 
 test("programming starts with an active reservation and shows feedback from the server", async (context) => {
   mockTransport(context, (path, method, init) => {
@@ -358,15 +395,15 @@ test("programming starts with an active reservation and shows feedback from the 
       phase: "completed", steps: [{ block: "frame", state: "completed", detail: "Odebrano świeżą klatkę." }],
     }, 202);
   });
-  const view = render(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7 }));
+  const view = render(createElement(LoonaProgramming, { ...brake, language: "pl", generation: 7 }));
   const start = await screen.findByRole("button", { name: "Uruchom program" }) as HTMLButtonElement;
   await waitFor(() => assert.equal(start.disabled, false));
   assert.equal(screen.queryByRole("checkbox", { name: /Potwierdzam/ }), null);
   const left = screen.getByRole("button", { name: "Lewo" }) as HTMLButtonElement;
   assert.equal(left.disabled, true);
-  view.rerender(createElement(LoonaProgramming, { directionPadStyles, language: "pl" }));
+  view.rerender(createElement(LoonaProgramming, { ...brake, language: "pl" }));
   assert.equal(start.disabled, true);
-  view.rerender(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7 }));
+  view.rerender(createElement(LoonaProgramming, { ...brake, language: "pl", generation: 7 }));
   fireEvent.click(start);
   assert.ok(await screen.findByText(/Odebrano świeżą klatkę/));
 });
@@ -385,7 +422,7 @@ test("programming keeps edits when returning to the tab and ignores a GET from b
     assert.equal(JSON.parse(String(init?.body)).blocks.length, 6);
     return json({ phase: "running", steps: [] }, 202);
   });
-  const props = { directionPadStyles, language: "pl", generation: 7 } as const;
+  const props = { ...brake, language: "pl", generation: 7 } as const;
   const view = render(createElement(LoonaProgramming, props));
   fireEvent.click(await screen.findByRole("button", { name: "Dodaj blok" }));
   assert.ok(screen.getByText("6. Odczytaj stan"));
@@ -410,7 +447,7 @@ test("successful polling clears a read error and preserves the last submission e
     return reads === 2 ? json({}, 503) : json({ phase: "idle", steps: [] });
   });
   await act(async () => {
-    render(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7 }));
+    render(createElement(LoonaProgramming, { ...brake, language: "pl", generation: 7 }));
   });
   const start = screen.getByRole("button", { name: "Uruchom program" }) as HTMLButtonElement;
   assert.equal(start.disabled, false);
@@ -433,7 +470,7 @@ test("programming submits one operator direction for the waiting step", async (c
     return json({ phase: "running", steps: [], direction_input: null }, 202);
   });
   await act(async () => {
-    render(createElement(LoonaProgramming, { directionPadStyles, language: "pl", generation: 7, movementToken: active.movement_token }));
+    render(createElement(LoonaProgramming, { ...brake, language: "pl", generation: 7, movementToken: active.movement_token }));
   });
   const left = screen.getByRole("button", { name: "Lewo" }) as HTMLButtonElement;
   assert.equal(left.disabled, false);
@@ -470,7 +507,13 @@ test("settings show confirmed values and only allow supported privacy changes in
     cycleSupported: true }));
   assert.ok(screen.getByRole("switch", { name: "Automatyczne opuszczanie stacji" }));
   const threshold = screen.getByRole("spinbutton", { name: "Próg baterii do ładowania" });
+  fireEvent.change(threshold, { target: { value: "46" } });
+  assert.equal(threshold.getAttribute("aria-invalid"), "true");
+  assert.equal(screen.getByRole("alert").textContent, "20 – 45");
+  assert.ok((screen.getByRole("button", { name: "Zapisz" }) as HTMLButtonElement).disabled);
   fireEvent.change(threshold, { target: { value: "30" } });
+  assert.equal(threshold.getAttribute("aria-invalid"), "false");
+  assert.equal(screen.queryByRole("alert"), null);
   fireEvent.click(screen.getByRole("button", { name: "Zapisz" }));
   assert.deepEqual(calls, [["microphone", true], ["recharge_battery", 30]]);
   const chargingProps = { ...props, settings: { ...props.settings, recharge_priority: 0 },

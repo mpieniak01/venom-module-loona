@@ -1,50 +1,54 @@
 .media {
   min-width: 0;
   display: grid;
-  gap: 14px;
+  container: camera / inline-size;
 }
 
-.header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(52%);
-  align-items: center;
-  gap: 10px;
-  min-height: 34px;
-}
-
-.title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--text-heading);
-  font-size: 17px;
-  font-weight: 650;
+.status, .expand {
+  position: absolute;
+  top: 10px;
+  z-index: 3;
+  color: white;
+  background: #041522dc;
+  border-radius: 999px;
 }
 
 .status {
-  display: block;
-  min-width: 0;
+  left: 10px;
+  max-width: 65%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  pointer-events: none;
 }
 
-.title svg {
-  color: var(--primary);
+.status[data-live="true"]::before {
+  content: "";
+  display: inline-block;
+  margin-right: 6px;
+  width: 8px;
+  height: 8px;
+  background: #54efb8;
+  border-radius: 50%;
+  box-shadow: 0 0 10px #54efb886;
 }
+.preview .expand { right: 10px; height: 40px; width: 40px; padding: 0; }
+.preview .expand svg { width: 20px; height: 20px; }
+/* Vision supplies inline offsets for its mode and toggle. Leave the live
+   badge and full-screen button clear without resizing the overlay canvas. */
+.preview [data-vision="loona"] > button,
+.preview [data-vision="loona"] > div:first-of-type { top: 56px !important; }
+.preview:fullscreen { aspect-ratio: auto; height: 100%; }
 
 .preview {
   position: relative;
   display: grid;
   place-items: center;
-  min-height: 180px;
+  min-height: 0;
   width: 100%;
-  height: var(--loona-preview-height, auto);
+  height: auto;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border: 1px solid var(--ui-border);
-  border-radius: 12px;
   background: #030b14;
   color: #a0aec0;
 }
@@ -67,7 +71,7 @@
   gap: 10px;
   min-height: 100%;
   width: 100%;
-  padding: 18px;
+  padding: 40px 18px 8px;
   background: #030b14;
   color: #a0aec0;
   text-align: center;
@@ -75,16 +79,55 @@
 }
 
 .controls {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 8px;
+  padding: 0 14px;
+  height: 72px;
+  border-top: 1px solid var(--ui-border);
 }
 
 .controls > button {
-  min-width: 0;
+  min-width: 40px;
+  flex: 1 1 auto;
   height: 44px;
+  justify-content: center;
+  padding-inline: 10px;
   white-space: normal;
   line-height: 1.15;
+}
+
+.controls svg { flex: none; }
+.controls > button:last-child:not(:only-child) { flex: 0 0 44px; }
+.controls > button[aria-pressed="true"], .controls > button:first-child {
+  color: var(--primary);
+  background: var(--primary-dim);
+  border-color: color-mix(in srgb, var(--primary) 36%, transparent);
+}
+.controls > .pushToTalk {
+  background: linear-gradient(110deg, #6649b0, #7136b9);
+  border-color: #a687f6;
+  color: #fff;
+}
+.compact { display: none; }
+@container camera (max-width: 340px) {
+  .placeholder > svg { display: none; }
+}
+@container camera (max-width: 540px) {
+  .wide { display: none; }
+  .compact { display: inline; }
+  .controls { gap: 5px; padding-inline: 7px; height: 54px; }
+  .controls > button { height: 40px; padding-inline: 5px; gap: 5px; }
+  .controls > button:first-child:not(:only-child), .controls > button:last-child:not(:only-child) { flex: 0 0 40px; }
+}
+@container camera (max-width: 330px) {
+  .speaker { display: none; }
+  .controls > button:has(.speaker) { flex: 0 0 40px; }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .controls { height: 44px; }
+  .controls > button { height: 36px; }
 }
 
 .overlay {

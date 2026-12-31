@@ -94,14 +94,15 @@ const copy = {
   },
 };
 
-function RechargeNumber({ value, range, clock, enabled, label, save, options, fieldClass, onSet }: {
+function RechargeNumber({ value, range, clock, enabled, label, save, options, fieldClass, rangeClass, onSet }: {
   value: number; range: LoonaRange; clock: boolean; enabled: boolean; label: string;
-  save: string; options?: string[]; fieldClass?: string; onSet: (value: number) => Promise<boolean>;
+  save: string; options?: string[]; fieldClass?: string; rangeClass?: string; onSet: (value: number) => Promise<boolean>;
 }) {
   const format = (number: number) => clock
     ? `${String(Math.floor(number / 3600) % 24).padStart(2, "0")}:${String(Math.floor(number / 60) % 60).padStart(2, "0")}`
     : String(number);
   const [draft, setDraft] = React.useState(format(value));
+  const rangeId = React.useId();
   const parts = draft.split(":").map(Number);
   const next = clock ? parts[0] * 3600 + parts[1] * 60 : Number(draft);
   const valid = draft !== "" && Number.isInteger(next) && next >= range.min && next <= range.max;
@@ -112,9 +113,13 @@ function RechargeNumber({ value, range, clock, enabled, label, save, options, fi
         {options.map((option, index) => <option key={option} value={index}>{option}</option>)}
       </select>
     ) : (
-      <Input aria-label={label} type={clock ? "time" : "number"} min={clock ? undefined : range.min}
-        max={clock ? undefined : range.max} value={draft} disabled={!enabled}
-        onChange={event => setDraft(event.currentTarget.value)} />
+      <span className={rangeClass}>
+        <Input aria-label={label} type={clock ? "time" : "number"} min={clock ? undefined : range.min}
+          aria-invalid={!valid} aria-describedby={valid || clock ? undefined : rangeId}
+          max={clock ? undefined : range.max} value={draft} disabled={!enabled}
+          onChange={event => setDraft(event.currentTarget.value)} />
+        {!valid && !clock && <small id={rangeId} role="alert">{range.min} – {range.max}</small>}
+      </span>
     )}
     <Button size="sm" variant="secondary" disabled={!enabled || !valid || next === value}
       onClick={() => void onSet(next)}>{save}</Button>
@@ -194,7 +199,7 @@ export function LoonaSettings({ language, settings, switches, recharge, limits, 
                             </span>
                           ) : chargeEditable && range && value != null && typeof value !== "boolean" && Number.isFinite(Number(value)) ? (
                             <RechargeNumber key={`${key}:${value}`} value={Number(value)} range={range} clock={key.startsWith("not_disturb_")}
-                              enabled={enabled} label={text.labels[key]} save={text.save} fieldClass={styles.fieldControl}
+                              enabled={enabled} label={text.labels[key]} save={text.save} fieldClass={styles.fieldControl} rangeClass={styles.rechargeField}
                               options={key === "recharge_priority" ? text.priorityOptions : undefined} onSet={next => onRecharge(key, next)} />
                           ) : typeof value === "boolean" ? (value ? text.on : text.off) : value ?? "—"}
                         </dd>

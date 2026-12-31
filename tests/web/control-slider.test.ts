@@ -55,3 +55,16 @@ test("status updates preserve the focused slider and any unsubmitted edit", asyn
   assert.equal(input.value, "50");
   assert.equal(document.activeElement, input);
 });
+
+test("pilot head buttons respect limits and use the accepted position before polling", async () => {
+  const sent: number[] = [];
+  const view = render(createElement(ControlSlider, {
+    label: "Head", limits: { min: 100, max: 300 }, confirmed: 295, disabled: false, busy: false,
+    className: "", stepLabels: ["Lower", "Raise"], submit: async value => { sent.push(value); return true; },
+  }));
+  const raise = view.getByRole<HTMLButtonElement>("button", { name: "Raise" });
+  await act(async () => { fireEvent.click(raise); });
+  assert.equal(raise.disabled, true);
+  await act(async () => { fireEvent.click(view.getByRole("button", { name: "Lower" })); });
+  assert.deepEqual(sent, [300, 290]);
+});

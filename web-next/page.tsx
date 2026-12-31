@@ -1,8 +1,12 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { Bot, Download, RefreshCw, Square } from "lucide-react";
+import {
+  Activity, ArrowUpFromLine, Blocks, Download, Gamepad2, Heart, Images, RefreshCw, ScrollText, Settings2, SlidersHorizontal, Smile,
+} from "lucide-react";
+import { RobotPilot } from "@/components/robot-pilot/robot-pilot";
+import { useLoonaStick } from "./lib/use-loona-stick";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -13,19 +17,15 @@ import { LoonaMedia } from "./components/loona-media";
 import { LoonaSettings } from "./components/loona-settings";
 import { LoonaProgramming } from "./components/loona-programming";
 import type { LoonaPoseAxis, LoonaStatus } from "./lib/loona-api";
-import { displayUpload } from "./lib/loona-api";
+import { chargeCycleActive, displayUpload } from "./lib/loona-api";
 import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
 import { useLoona } from "./lib/use-loona";
 import styles from "./loona.module.css";
 
-const directionPadStyles = {
-  pad: styles.pad,
-  arrow: styles.arrow,
-  forward: styles.forward,
-  backward: styles.backward,
-  left: styles.left,
-  right: styles.right,
-};
+const tabIcons = [
+  ["pilot", Gamepad2], ["programming", Blocks], ["media", Images], ["state", Activity],
+  ["settings", Settings2], ["advanced", SlidersHorizontal], ["journal", ScrollText],
+] as const;
 
 const poseAxes = ["head", "left-ear", "right-ear"] as const satisfies readonly LoonaPoseAxis[];
 
@@ -184,53 +184,15 @@ function LoonaPreview() {
 
 function LoonaPilot() {
   const { language } = useLanguage();
-  const page = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = page.current;
-    const main = element?.closest("main");
-    const shell = main?.parentElement;
-    if (!element || !main || !shell) return;
-
-    let observed: Element | null = null;
-    const resize = new ResizeObserver(update);
-    const layout = new MutationObserver(update);
-
-    function update() {
-      if (!element || !main) return;
-      let topBar = main.previousElementSibling;
-      while (topBar && !["sticky", "fixed"].includes(getComputedStyle(topBar).position)) {
-        topBar = topBar.previousElementSibling;
-      }
-      if (topBar !== observed) {
-        if (observed) resize.unobserve(observed);
-        if (topBar) resize.observe(topBar);
-        observed = topBar;
-      }
-      const top = topBar ? Math.max(0, Number.parseFloat(getComputedStyle(topBar).top) || 0) : 0;
-      const height = topBar?.getBoundingClientRect().height ?? 0;
-      element.style.setProperty("--loona-toolbar-top", (top + height + 8) + "px");
-    }
-
-    const header = element.querySelector("header");
-    if (header) resize.observe(header);
-    layout.observe(shell, { childList: true });
-    update();
-    window.addEventListener("resize", update);
-    return () => {
-      resize.disconnect();
-      layout.disconnect();
-      window.removeEventListener("resize", update);
-      element.style.removeProperty("--loona-toolbar-top");
-    };
-  }, []);
   const labels = loonaLabels[language];
   const {
     configured, status, reservation, capabilities, loading, busy, ownsSession, checkingSession, connected, error, operation,
     readStatus, openPilot, closePilot, move, action, setPose, setBrightness, setPrivacy, setRecharge, startCharging, cancelCharging, show, showFile, stop, addNote,
     displaying, previewRecoveryPending, resumePreview,
   } = useLoona(labels);
-  const [programming, setProgramming] = useState(false);
-  const tabNames = { pl: ["Pilot", "Programowanie"], en: ["Pilot", "Programming"], de: ["Pilot", "Programmierung"] }[language];
+  const [tab, setTab] = useState("pilot");
+  const programming = tab === "programming";
+  const tabs = tabIcons.map(([id, Icon], i) => ({ id, label: labels.tabs[i], icon: <Icon size={16} aria-hidden /> }));
   const [selectedShow, setSelectedShow] = useState<number>();
   const [displayFile, setDisplayFile] = useState<File>();
   const [displayFailed, setDisplayFailed] = useState(false);
@@ -238,17 +200,33 @@ function LoonaPilot() {
   const phase = status?.phase;
   const canOpen = connected && configured === true && phase === "idle" && !busy &&
     (reservation?.phase === "available" || reservation?.phase === "lost");
-  const chargeActive = Boolean(status?.charge_cycle && ["releasing", "waiting_for_dock", "charging", "recovering"].includes(status.charge_cycle.phase));
+  const chargeActive = chargeCycleActive(status?.charge_cycle);
   const canClose = connected && !chargeActive && !busy && !reservation?.program_running && (reservation?.phase === "reserved" || reservation?.phase === "reserving" ||
     (ownsSession && phase !== "idle" && phase !== "reading"));
   const canStop = connected && (chargeActive || Boolean(phase && phase !== "idle" && phase !== "reading"));
   const pilotActive = connected && reservation?.phase === "reserved" && phase === "active" && status?.mode === 1000;
   const folded = status?.posture === 40000;
   const controlsEnabled = pilotActive && !chargeActive && !reservation.program_running;
-  const controlsBusy = busy || Boolean(status?.busy);
+  const sample = status?.readings;
+  const age = sample?.battery_age_seconds;
+  const fresh = age != null && age >= 0 && age <= 30;
+  const battery = fresh ? sample?.battery ?? null : null;
+  const allowed = tab === "pilot" && controlsEnabled && !busy && !displaying && status.posture === 50000 &&
+    battery != null && battery >= 20 && !status.media_stopping && status.media?.phase === "connected";
+  const stick = useLoonaStick(allowed, status?.media?.id, reservation?.generation);
+  const brake = {
+    stopDisabled: !canStop,
+    onStop: () => { if (!stick.stopDrive()) void stop(); },
+  };
+  const controlsBusy = busy || stick.busy || Boolean(status?.busy);
+  const ready = stick.ready && (stick.busy || (!controlsBusy && status?.drive_state === "stop_sent"));
+  const hint = !pilotActive ? labels.startStick : reservation.program_running ? labels.programRunning :
+    status.posture !== 50000 ? labels.uprightStick : battery == null ? labels.staleBattery :
+    battery < 20 ? labels.lowBattery : controlsBusy ? labels.displayBusy :
+    status.drive_state !== "stop_sent" ? labels.stopHint : labels.cameraStick;
   const canAct = controlsEnabled && !controlsBusy;
   const showNumber = capabilities?.shows.find(number => number === selectedShow) ?? capabilities?.shows[0];
-  const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy && !chargeActive;
+  const canRead = connected && configured === true && (phase === "idle" || pilotActive) && !busy && !stick.busy && !chargeActive;
   const settingsProps = {
     styles, language, settings: status?.readings?.settings, switches: capabilities?.privacy_switches,
     enabled: canAct && status?.drive_state === "stop_sent", canRead, onRead: readStatus, onSet: setPrivacy,
@@ -268,164 +246,163 @@ function LoonaPilot() {
   const connectionTone = loading ? "neutral" :
     configured === false ? "warning" : !connected ? "danger" : pilotActive ? "success" : "neutral";
 
-  useEffect(() => {
-    if (!canStop) return;
-    function handleEscape(event: KeyboardEvent) {
-      if (event.key === "Escape" && !event.repeat) {
-        void stop();
-      }
-    }
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [canStop, stop]);
+  const head = capabilities?.pose?.head;
+  const drive = status?.drive_state === "moving" ? labels.moving :
+    status?.drive_state === "stop_sent" ? labels.stopSent : labels.driveUnknown;
+  const info = chargeActive ? labels.charging : reservation?.program_running ? labels.programRunning : connectionText;
 
   return (
-    <div className={styles.page} ref={page}>
-      <header className={styles.header}>
-        <div className={styles.brand}>
-          <span className={styles.brandIcon}><Bot size={23} aria-hidden="true" /></span>
-          <h1>{labels.title}</h1>
-          <Badge className={styles.pill} tone={connectionTone} role="status" title={connectionText}>{connectionText}</Badge>
-        </div>
-        <div className={styles.toolbar}>
-          <Button size="sm" variant="secondary" disabled={!canRead} onClick={() => void readStatus()}>
-            <RefreshCw size={16} aria-hidden="true" />{labels.refresh}
+    <RobotPilot title="Loona" connected={pilotActive} battery={battery ?? (chargeActive ? status?.charge_cycle?.battery ?? null : null)}
+      status={<Badge className={styles.pill} tone={connectionTone} role="status" title={connectionText}>{info}</Badge>}
+      headerActions={<>
+        <Button size="sm" variant="secondary" disabled={!canRead} onClick={() => void readStatus()}>
+          <RefreshCw size={16} aria-hidden="true" />{labels.refresh}
+        </Button>
+        {canClose ? (
+          <Button size="sm" variant="secondary" disabled={stick.busy} title={labels.closeHint} onClick={() => void closePilot()}>
+            {labels.close}
           </Button>
-          {canClose ? (
-            <Button size="sm" variant="secondary" title={labels.closeHint} onClick={() => void closePilot()}>
-              {labels.close}
-            </Button>
-          ) : (
-            <Button size="sm" disabled={!canOpen} onClick={() => void openPilot()}>{labels.open}</Button>
-          )}
-          <Button size="sm" variant="danger" className={styles.stop} disabled={!canStop}
-            title={labels.stopHint} aria-keyshortcuts="Escape" onClick={() => void stop()}>
-            <Square size={15} aria-hidden="true" />{labels.stop}
-          </Button>
-        </div>
-      </header>
-
-      <nav className="flex gap-2" aria-label={labels.title}>
-        {tabNames.map((name, index) => <Button key={name} size="sm" variant={programming === Boolean(index) ? "secondary" : "ghost"}
-          aria-pressed={programming === Boolean(index)} onClick={() => setProgramming(Boolean(index))}>
-          {name}
-        </Button>)}
-      </nav>
-      <div className={styles.grid} data-loona-workspace>
-        <div className={`${styles.stack} ${styles.leftColumn}`}>
-          <section className={`${styles.panel} ${styles.cameraPanel}`}><LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} cameraDeviceId={status?.camera_device_id} language={language} videoOnly={programming} /></section>
-          <div className={`${styles.stack} ${styles.telemetryStack}`}>
-            <Telemetry status={status} language={language} labels={labels} />
-            {!programming && capabilities?.blockly_display && (
-              <Panel title={labels.displayTitle}>
-                <form className={styles.displayForm} onSubmit={event => {
-                  event.preventDefault();
-                  if (displayFile && validDisplayFile && canAct) {
-                    setDisplayFailed(false);
-                    void showFile(displayFile).then(success => setDisplayFailed(!success));
-                  }
-                }}>
-                  <label className={styles.field}>
-                    <span>{labels.displayFile}</span>
-                    <Input type="file" accept=".jpg,.jpeg,.mp4"
-                      disabled={!canAct} onChange={event => {
-                        setDisplayFailed(false);
-                        setDisplayFile(event.currentTarget.files?.[0]);
-                      }} />
-                  </label>
-                  <Button size="sm" type="submit" disabled={!validDisplayFile || !canAct}>
-                    {displaying ? labels.displaySending : labels.displaySubmit}
-                  </Button>
-                </form>
-                <div className={styles.displayFeedback}>
-                  {!pilotActive && !displaying && <p>{labels.displayRequiresPilot}</p>}
-                  {pilotActive && !canAct && !displaying && <p>{labels.displayBusy}</p>}
-                  {displayFile && !validDisplayFile && <p className={styles.error} role="alert">{labels.displayInvalid}</p>}
-                  {displayFailed && <p className={styles.error} role="alert">{error ?? labels.displayFailed}</p>}
-                </div>
-              </Panel>
-            )}
-
-            <LoonaSettings {...settingsProps} section="interaction" />
-          </div>
-        </div>
-        <div className={`${styles.stack} ${styles.rightColumn}`}>
-          <section className={`${styles.panel} ${styles.programming}`} hidden={!programming}>
-            <LoonaProgramming movementToken={status?.movement_token} language={language} active={programming} directionPadStyles={directionPadStyles}
-              generation={pilotActive ? reservation.generation : undefined} />
-          </section>
-          {!programming && <div className={`${styles.stack} ${styles.controlStack}`}>
-            <Panel title={labels.controls} action={
-              <Badge className={styles.pill} tone={canAct ? "success" : "neutral"}>
-                {status?.drive_state === "moving" ? labels.moving :
-                  status?.drive_state === "stop_sent" ? labels.stopSent : labels.driveUnknown}
-              </Badge>
-            }>
-              <DirectionPad label={labels.directions} labels={labels} styles={directionPadStyles}
-                enabled={canAct && !folded && status?.movement_token ? capabilities?.movements ?? [] : []}
-                onDirection={direction => void move(direction)} />
-            </Panel>
-
-            {(capabilities?.pose || capabilities?.brightness) && (
-              <Panel title={labels.poseControls}>
-                <div className={styles.poseControls}>
-                  {poseAxes.map(axis => {
-                    const limits = capabilities.pose?.[axis];
-                    if (!limits) return null;
-                    const value = status?.pose?.[axis] ?? limits.home;
-                    return <ControlSlider key={axis} label={labels[axis]} limits={limits}
-                      confirmed={value} disabled={!controlsEnabled || folded} busy={controlsBusy} className={styles.range}
-                      submit={position => setPose(axis, position)} />;
-                  })}
-                  {capabilities.brightness && (
-                    <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
-                      confirmed={status?.readings?.brightness ?? null} disabled={!controlsEnabled} busy={controlsBusy} className={styles.range}
-                      submit={setBrightness} />
-                  )}
-                </div>
-              </Panel>
-            )}
-
-            <Panel title={labels.actions}>
-              <div className={styles.actions}>
-                <Button size="sm" variant="secondary" disabled={!canAct || !folded} onClick={() => void action("stand")}>
-                  {labels.stand}
-                </Button>
-                {capabilities?.actions.map(({ id }) => (
-                  <Button key={id} size="sm" variant="secondary" disabled={!canAct || folded}
-                    onClick={() => void action(id)}>{labels[id]}</Button>
-                ))}
-              </div>
-              <div className={styles.show}>
-                <label className={styles.field}>
-                  <span>{labels.showNumber}</span>
-                  <select className={styles.fieldControl} value={showNumber ?? ""}
-                    disabled={!canOpen || showNumber === undefined}
-                    onChange={event => setSelectedShow(Number(event.target.value))}>
-                    {capabilities?.shows.map(number => <option key={number} value={number}>{number}</option>)}
-                  </select>
-                </label>
-                <Button size="sm" variant="secondary" disabled={!canOpen || showNumber === undefined}
-                  onClick={() => { if (showNumber !== undefined && window.confirm(labels.showConfirm)) void show(showNumber, true); }}>
-                  {labels.show}
-                </Button>
-              </div>
-            </Panel>
-          </div>}
-          <div className={styles.chargingStack}><LoonaSettings {...settingsProps} section="charging" /></div>
-          <div className={styles.journalStack}>
-            <Journal labels={labels} language={language} events={status?.events ?? []}
-              disabled={!connected || configured !== true || busy} addNote={addNote} />
-          </div>
-        </div>
-      </div>
-      <div className={styles.activity}>
+        ) : (
+          <Button size="sm" disabled={!canOpen} onClick={() => void openPilot()}>{labels.open}</Button>
+        )}
+      </>}
+      tabs={tabs} activeTab={tab} onTab={setTab} showCamera={programming}
+      camera={<LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)}
+        resumePreview={resumePreview} sharedMedia={status?.media} cameraDeviceId={status?.camera_device_id} language={language}
+        visible={programming || tab === "pilot"} videoOnly={programming} onFrame={stick.onFrame} driving={stick.busy}
+        onReserve={canOpen ? openPilot : undefined} reserveLabel={labels.open}
+        onSettings={() => { stick.stopDrive(); setTab("settings"); }} />}
+      joystickEnabled={ready} joystickHint={hint} moving={stick.busy || status?.drive_state === "moving"} onStick={stick.onStick}
+      arrows={<>
+        <DirectionPad label={labels.directions} labels={labels} {...brake}
+          enabled={canAct && !folded && status?.movement_token ? capabilities?.movements ?? [] : []}
+          onDirection={direction => void move(direction)} />
+        <p className="rp-pad-mode">{labels.stepMode}</p>
+      </>}
+      {...brake}
+      adjustment={<ControlSlider label={labels.headShort} limits={head ?? { min: 0, max: 1 }}
+        confirmed={status?.pose?.head ?? head?.home ?? null} disabled={!head || !controlsEnabled || folded} busy={controlsBusy}
+        className={styles.head} stepLabels={[labels["lower-head"], labels["raise-head"]]} submit={position => setPose("head", position)} />}
+      actions={<>
+        <button className={styles.quick} type="button" disabled={!canAct || !folded} onClick={() => void action("stand")}>
+          <ArrowUpFromLine size={17} aria-hidden />{labels.stand}
+        </button>
+        <button className={styles.quick} type="button" disabled={!canAct || folded || !capabilities?.actions.some(a => a.id === "make-a-face")}
+          onClick={() => void action("make-a-face")}><Smile size={17} aria-hidden />{labels.quickFace}</button>
+        <button className={styles.quick} type="button" disabled={!canAct || folded || !capabilities?.actions.some(a => a.id === "shy")}
+          onClick={() => void action("shy")}><Heart size={17} aria-hidden />{labels.quickShy}</button>
+      </>}
+      message={<>
         {configured === false && <p className={styles.notice}>{labels.setupHint}</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
-        {operation?.detail && operation.state !== "failed" && (
+        {stick.issue && <p className={styles.error} role="alert">{labels[stick.issue]}</p>}
+        {operation?.detail && operation.state !== "failed" && operation.state !== "completed" && (
           <p className={styles.notice} role="status"><strong>{labels.insight}</strong> · {operation.detail}</p>
         )}
+      </>}
+    >
+      <section className={styles.panel} hidden={!programming}>
+        <LoonaProgramming movementToken={status?.movement_token} language={language} active={programming} {...brake}
+          generation={pilotActive ? reservation.generation : undefined} />
+      </section>
+
+      <div className={styles.columns} hidden={tab !== "media"}>
+        {(capabilities?.pose || capabilities?.brightness) && (
+          <Panel title={labels.poseControls}>
+            <div className={styles.poseControls}>
+              {poseAxes.map(axis => {
+                const limits = capabilities.pose?.[axis];
+                if (!limits) return null;
+                const value = status?.pose?.[axis] ?? limits.home;
+                return <ControlSlider key={axis} label={labels[axis]} limits={limits}
+                  confirmed={value} disabled={!controlsEnabled || folded} busy={controlsBusy} className={styles.range}
+                  submit={position => setPose(axis, position)} />;
+              })}
+              {capabilities.brightness && (
+                <ControlSlider key="brightness" label={labels.brightness} limits={capabilities.brightness}
+                  confirmed={status?.readings?.brightness ?? null} disabled={!controlsEnabled} busy={controlsBusy} className={styles.range}
+                  submit={setBrightness} />
+              )}
+            </div>
+          </Panel>
+        )}
+
+        <Panel title={labels.actions}>
+          <div className={styles.actions}>
+            <Button size="sm" variant="secondary" disabled={!canAct || !folded} onClick={() => void action("stand")}>
+              {labels.stand}
+            </Button>
+            {capabilities?.actions.map(({ id }) => (
+              <Button key={id} size="sm" variant="secondary" disabled={!canAct || folded}
+                onClick={() => void action(id)}>{labels[id]}</Button>
+            ))}
+          </div>
+          {pilotActive && <p className={styles.muted}>{labels.showIdle}</p>}
+          <div className={styles.show}>
+            <label className={styles.field}>
+              <span>{labels.showNumber}</span>
+              <select className={styles.fieldControl} value={showNumber ?? ""}
+                disabled={!canOpen || showNumber === undefined}
+                onChange={event => setSelectedShow(Number(event.target.value))}>
+                {capabilities?.shows.map(number => <option key={number} value={number}>{number}</option>)}
+              </select>
+            </label>
+            <Button size="sm" variant="secondary" disabled={!canOpen || showNumber === undefined}
+              onClick={() => { if (showNumber !== undefined && window.confirm(labels.showConfirm)) void show(showNumber, true); }}>
+              {labels.show}
+            </Button>
+          </div>
+        </Panel>
+        {capabilities?.blockly_display && (
+          <Panel title={labels.displayTitle}>
+            <form className={styles.displayForm} onSubmit={event => {
+              event.preventDefault();
+              if (displayFile && validDisplayFile && canAct) {
+                setDisplayFailed(false);
+                void showFile(displayFile).then(success => setDisplayFailed(!success));
+              }
+            }}>
+              <label className={styles.field}>
+                <span>{labels.displayFile}</span>
+                <Input type="file" accept=".jpg,.jpeg,.mp4"
+                  disabled={!canAct} onChange={event => {
+                    setDisplayFailed(false);
+                    setDisplayFile(event.currentTarget.files?.[0]);
+                  }} />
+              </label>
+              <Button size="sm" type="submit" disabled={!validDisplayFile || !canAct}>
+                {displaying ? labels.displaySending : labels.displaySubmit}
+              </Button>
+            </form>
+            <div className={styles.displayFeedback}>
+              {!pilotActive && !displaying && <p>{labels.displayRequiresPilot}</p>}
+              {pilotActive && !canAct && !displaying && <p>{labels.displayBusy}</p>}
+              {displayFile && !validDisplayFile && <p className={styles.error} role="alert">{labels.displayInvalid}</p>}
+              {displayFailed && <p className={styles.error} role="alert">{error ?? labels.displayFailed}</p>}
+            </div>
+          </Panel>
+        )}
       </div>
-    </div>
+      {tab === "state" && <div className={styles.stack}>
+        <Telemetry status={status} language={language} labels={labels} />
+        <LoonaSettings {...settingsProps} section="charging" />
+      </div>}
+      {tab === "settings" && <LoonaSettings {...settingsProps} section="interaction" />}
+      {tab === "advanced" && <Panel title={labels.tabs[5]}>
+        <dl className={styles.settingsList}>
+          <div className={styles.settingsRow}><dt>{labels.drive}</dt><dd>{drive}</dd></div>
+          <div className={styles.settingsRow}><dt>{labels.mediaPeer}</dt><dd>{status?.media == null ? "—" : status.media.phase === "connected" ? labels.active : labels.connecting}</dd></div>
+          <div className={styles.settingsRow}><dt>{labels.frameAge}</dt>
+            <dd>{status?.media?.frame_age_seconds == null ? "—" : status.media.frame_age_seconds.toFixed(2) + " s"}</dd>
+          </div>
+          <div className={styles.settingsRow}><dt>{labels.batteryAge}</dt><dd>{age == null ? "—" : Math.round(age) + " s"}</dd></div>
+          {operation?.detail && <div className={styles.settingsRow}><dt>{labels.insight}</dt><dd>{operation.detail}</dd></div>}
+        </dl>
+      </Panel>}
+      <div hidden={tab !== "journal"}>
+        <Journal labels={labels} language={language} events={status?.events ?? []}
+          disabled={!connected || configured !== true || busy || stick.busy} addNote={addNote} />
+      </div>
+    </RobotPilot>
   );
 }

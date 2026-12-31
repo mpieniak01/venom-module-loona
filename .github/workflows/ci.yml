@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: mpieniak01/Venom
-          ref: c30939119e6ed8b8016f17b7868edc02c208d6ac
+          ref: 0cc681995ab5ef022e279b6efbc38a68039c371d
           path: host
           persist-credentials: false
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: mpieniak01/Venom
-          ref: c30939119e6ed8b8016f17b7868edc02c208d6ac
+          ref: 0cc681995ab5ef022e279b6efbc38a68039c371d
           path: host
           persist-credentials: false
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -111,18 +111,18 @@ jobs:
             );
             await page.goto("http://127.0.0.1:3300/loona");
             await page.getByRole("heading", {
-              name: /^(Robot Loona|Loona robot|Loona-Roboter)$/,
+              name: "Loona",
             }).waitFor();
             assert.equal(await page.locator("iframe").count(), 0);
             await page.setViewportSize({ width: 640, height: 900 });
             await page.getByRole("button", { name: /^(Programowanie|Programming|Programmierung)$/ }).click();
             const addBlock = page.getByRole("button", { name: /^(Dodaj blok|Add block|Block hinzufügen)$/ });
             await addBlock.waitFor();
-            const note = page.locator("#loona-note");
-            assert.ok(await addBlock.evaluate((button) =>
-              Boolean(button.compareDocumentPosition(document.querySelector("#loona-note")) & Node.DOCUMENT_POSITION_FOLLOWING)
-            ));
-            assert.ok((await addBlock.boundingBox()).y < (await note.boundingBox()).y);
+            assert.equal(await page.locator("#loona-note").isVisible(), false);
+            await page.getByRole("button", { name: /^(Więcej|More|Mehr)$/ }).click();
+            await page.getByRole("button", { name: /^(Dziennik|Journal|Protokoll)$/ }).click();
+            await page.locator("#loona-note").waitFor();
+            assert.equal(await addBlock.isVisible(), false);
           } finally {
             await browser.close();
           }

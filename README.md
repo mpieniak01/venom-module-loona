@@ -9,6 +9,12 @@ Moduł 0.5.0 wymaga SDK Loona-Robot 0.4.0. Odczyt `GET /api/loona/v1/status` zwr
 Sterownik jest instalowaną paczką Python. Venom tworzy jeden kontroler Loony na czas życia backendu.
 Panel i API używają zwykłego wejścia HTTP Venoma. Uruchomienie modułu pozostawia sesję pilota nieaktywną.
 
+## Pilot Loony na komputerze i telefonie
+
+Frontend wymaga wersji hosta ze wspólnym komponentem `RobotPilot`. Na ekranie **Pilot** wybierz **Zarezerwuj**, a następnie **Uruchom podgląd**. Jazda ciągła wymaga obrazu WebRTC z tej karty przeglądarki, pozycji stojącej, potwierdzonego STOP i świeżego odczytu baterii co najmniej 20%. Joystick korzysta z `/teleop` w trybie kamery. Zwolnienie joysticka, zmiana kierunku podstawowego, utrata obrazu lub przełączenie widoku przerywają jazdę. Przed kolejnym ruchem wycentruj joystick. **Strzałki** zachowują sterowanie krokowe.
+
+W **Programowaniu** kamera pozostaje obok edytora. Kierunek dla oczekującego kroku programu podajesz osobnym kontrolerem. **Multimedia** zawierają pozycje głowy i uszu, jasność ekranu, akcje, pokazy i przesyłanie plików. **Stan** pokazuje telemetrię i obsługę ładowania, **Ustawienia** obejmują prywatność i interakcje, **Zaawansowane** pokazują stan napędu i wiek odczytów, a **Dziennik** zachowuje notatki i eksport JSON.
+
 ## Venom Vision
 
 Przycisk Vision na aktywnym podglądzie włącza wykrywanie obiektów. Do analizy trafiają klatki z bieżącego obrazu WebRTC lub udostępnionego podglądu. Funkcja wymaga aktywnego modułu Vision w Venomie. Domyślnie jest wyłączona, nie otwiera drugiej sesji z Looną i nie wysyła poleceń sterowania.

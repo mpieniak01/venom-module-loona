@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Headphones, Mic, VideoOff } from "lucide-react";
+import { Headphones, Maximize, Mic, SlidersHorizontal, Video, VideoOff } from "lucide-react";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -9,11 +9,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
 import { LoonaMediaSession, type LoonaMediaState } from "../lib/loona-webrtc";
+import type { CameraFrame } from "../lib/use-loona-stick";
 import styles from "./loona-media.module.css";
 
 const labels = {
   pl: {
-    title: "Kamera i audio",
+    title: "Kamera i audio", camera: "Kamera", live: "Na żywo", speaker: "Odsłuch", ptt: "Trzymaj i mów", expand: "Pełny ekran", settings: "Ustawienia",
     video: "Obraz z kamery Loony",
     start: "Uruchom podgląd",
     stop: "Zamknij podgląd",
@@ -37,7 +38,7 @@ const labels = {
     listening: "Odsłuch niedostępny. Sprawdź ustawienia dźwięku przeglądarki.",
   },
   en: {
-    title: "Camera and audio",
+    title: "Camera and audio", camera: "Camera", live: "Live", speaker: "Listen", ptt: "Hold to talk", expand: "Full screen", settings: "Settings",
     video: "Video from Loona’s camera",
     start: "Start preview",
     stop: "Close preview",
@@ -61,7 +62,7 @@ const labels = {
     listening: "Listening unavailable. Check your browser’s sound settings.",
   },
   de: {
-    title: "Kamera und Audio",
+    title: "Kamera und Audio", camera: "Kamera", live: "Live", speaker: "Zuhören", ptt: "Halten zum Sprechen", expand: "Vollbild", settings: "Einstellungen",
     video: "Bild von Loonas Kamera",
     start: "Vorschau starten",
     stop: "Vorschau schließen",
@@ -94,7 +95,7 @@ const disconnected: LoonaMediaState = {
   talking: false,
 };
 
-export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language, sharedMedia, cameraDeviceId, videoOnly = false }: {
+export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language, sharedMedia, cameraDeviceId, videoOnly = false, onFrame, onSettings, onReserve, reserveLabel, visible = true, driving = false }: {
   active: boolean;
   displaying: boolean;
   resumePreview: number;
@@ -103,8 +104,15 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
   sharedMedia?: { id: string; phase: string; frame_age_seconds: number | null } | null;
   cameraDeviceId?: string;
   videoOnly?: boolean;
+  onFrame?: (frame: CameraFrame | null) => void;
+  onSettings?: () => void;
+  onReserve?: () => Promise<void>;
+  reserveLabel?: string;
+  visible?: boolean;
+  driving?: boolean;
 }) {
   const t = labels[language];
+  const preview = useRef<HTMLDivElement>(null);
   const sharedFrame = useRef<HTMLImageElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const audio = useRef<HTMLAudioElement>(null);
@@ -116,6 +124,32 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
 
   const [state, setState] = useState<LoonaMediaState>(disconnected);
   const open = state.phase !== "closed";
+
+  useEffect(() => {
+    if (!visible || videoOnly) session.current?.stopTalking();
+  }, [visible, videoOnly]);
+
+  useEffect(() => {
+    const element = video.current;
+    const peer = session.current?.connectedPeerId;
+    if (!onFrame || !visible || videoOnly || !active || !peer || !element?.requestVideoFrameCallback) return;
+    let expiry: ReturnType<typeof setTimeout>;
+    let callback = element.requestVideoFrameCallback(report);
+    function report(time: number, metadata: VideoFrameCallbackMetadata) {
+      if (!element || !peer || session.current?.connectedPeerId !== peer) return;
+      if (metadata.presentedFrames > 0) {
+        clearTimeout(expiry);
+        onFrame?.({ media: peer, time, frame: metadata.presentedFrames });
+        expiry = setTimeout(() => onFrame?.(null), 280);
+      }
+      callback = element.requestVideoFrameCallback(report);
+    }
+    return () => {
+      clearTimeout(expiry);
+      element.cancelVideoFrameCallback(callback);
+      onFrame(null);
+    };
+  }, [active, onFrame, visible, videoOnly, state.phase, state.hasVideo]);
 
   useEffect(() => {
     function releaseMicrophone() {
@@ -196,19 +230,21 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
   const stateText = sharedImage ? t.connected : state.phase === "closed" ? t.off
     : state.phase === "connected" && !state.hasVideo ? t.awaiting
     : t[state.phase];
-  const emptyText = open ? stateText : active ? t.ready : t.needPilot;
+  const emptyText = open ? stateText : sharedMedia ? t.inUse : active ? t.ready : t.needPilot;
   const tone = (sharedImage || (state.phase === "connected" && state.hasVideo)) ? "success" : open ? "warning" : "neutral";
 
   return (
-    <div className={styles.media}>
-      <div className={styles.header}>
-        <h2 className={styles.title}>
-          <Camera size={18} aria-hidden="true" />
-          {t.title}
-        </h2>
-        <Badge className={styles.status} tone={tone} role="status" title={stateText}>{stateText}</Badge>
-      </div>
-      <div className={styles.preview}>
+    <div className={styles.media} role="group" aria-label={t.title}>
+      <div className={styles.preview} ref={preview}>
+        <Badge className={styles.status} tone={tone} role="status" data-live={tone === "success"} title={stateText}>
+          {tone === "success" ? t.live : stateText}
+        </Badge>
+        <Button size="sm" variant="secondary" icon className={styles.expand} disabled={driving}
+          aria-label={t.expand} title={t.expand} onClick={() => {
+            if (document.fullscreenElement === preview.current) void document.exitFullscreen();
+            else if (preview.current?.requestFullscreen) void preview.current.requestFullscreen().catch(() => undefined);
+            else window.open("?preview=1", "_blank", "noopener");
+          }}><Maximize size={20} aria-hidden="true" /></Button>
         <video ref={video} className={styles.video} autoPlay playsInline muted aria-label={t.video} />
         {sharedImage && sharedMedia && <Image ref={sharedFrame} src={sharedImage} alt={t.video} fill unoptimized className={styles.video}
           onError={() => setSharedRetry({ peer: sharedMedia.id, count: retryCount + 1 })} />}
@@ -226,6 +262,9 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
           <div className={styles.placeholder}>
             <VideoOff size={28} aria-hidden="true" />
             <p>{emptyText}</p>
+            {onReserve && <Button size="sm" onClick={() => void onReserve()}>{reserveLabel}</Button>}
+            {active && !open && !sharedMedia && <Button size="sm" disabled={displaying}
+              onClick={togglePreview}>{t.start}</Button>}
           </div>
         )}
         {(state.talking || state.issue) && (
@@ -237,25 +276,26 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
       </div>
       <audio ref={audio} muted />
       <div className={styles.controls}>
-        <Button size="sm" variant={open ? "secondary" : "primary"} onClick={togglePreview} disabled={displaying || Boolean(sharedMedia && !open && !sharedExhausted) || (!active && !open)}>
-          {open ? <VideoOff size={16} aria-hidden="true" /> : <Camera size={16} aria-hidden="true" />}
-          {open ? t.stop : t.start}
+        <Button size="sm" variant="secondary" onClick={togglePreview} aria-pressed={open}
+          title={open ? t.stop : t.start} aria-label={open ? t.stop : t.start} disabled={driving || displaying || Boolean(sharedMedia && !open && !sharedExhausted) || (!active && !open)}>
+          <Video size={18} aria-hidden="true" />
+          <span className={videoOnly ? undefined : styles.wide}>{videoOnly ? (open ? t.stop : t.start) : t.camera}</span>
         </Button>
         {!videoOnly && <><Button
           size="sm"
           variant={state.listening ? "primary" : "secondary"}
           disabled={displaying || !state.hasAudio}
-          aria-pressed={state.listening}
+          title={t.listen} aria-label={t.listen} aria-pressed={state.listening}
           onClick={() => void session.current?.toggleListening()}
         >
-          <Headphones size={16} aria-hidden="true" />{t.listen}
+          <Headphones size={18} aria-hidden="true" /><span className={styles.speaker}>{t.speaker}</span>
         </Button>
         <Button
           size="sm"
           variant={state.talking ? "primary" : "secondary"}
           className={styles.pushToTalk}
           disabled={displaying || state.phase !== "connected"}
-          aria-pressed={state.talking}
+          title={t.talk} aria-label={t.talk} aria-pressed={state.talking}
           onPointerDown={(event) => {
             if (!event.isPrimary || event.button !== 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -276,8 +316,11 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
             session.current?.stopTalking();
           }}
         >
-          <Mic size={16} aria-hidden="true" />{t.talk}
-        </Button></>}
+          <Mic size={18} aria-hidden="true" /><span className={styles.wide}>{t.talk}</span>
+          <span className={styles.compact}>{t.ptt}</span>
+        </Button>
+        {onSettings && <Button size="sm" variant="secondary" icon title={t.settings} aria-label={t.settings}
+          onClick={onSettings}><SlidersHorizontal size={18} aria-hidden="true" /></Button>}</>}
       </div>
 
     </div>
