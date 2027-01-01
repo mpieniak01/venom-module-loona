@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import {
   Activity, ArrowUpFromLine, Blocks, Download, Gamepad2, Heart, Images, RefreshCw, ScrollText, Settings2, SlidersHorizontal, Smile,
 } from "lucide-react";
-import { RobotPilot } from "@/components/robot-pilot/robot-pilot";
+import { RobotPilot, RobotPilotBattery } from "@/components/robot-pilot/robot-pilot";
 import { useLoonaStick } from "./lib/use-loona-stick";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { LoonaSettings } from "./components/loona-settings";
 import { LoonaProgramming } from "./components/loona-programming";
 import type { LoonaPoseAxis, LoonaStatus } from "./lib/loona-api";
 import { chargeCycleActive, displayUpload } from "./lib/loona-api";
+import { loonaBattery, MIN_DRIVE_BATTERY } from "./lib/loona-battery";
 import { loonaLabels, type LoonaLabels } from "./lib/loona-labels";
 import { useLoona } from "./lib/use-loona";
 import styles from "./loona.module.css";
@@ -178,6 +179,7 @@ function LoonaPreview() {
       }
     `}</style>
     <LoonaMedia language={language} active={active} displaying={displaying}
+      batteryOverlay={<RobotPilotBattery {...loonaBattery(status, connected)} overlay />}
       previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)} resumePreview={resumePreview} sharedMedia={status?.media} cameraDeviceId={status?.camera_device_id} videoOnly />
   </section>;
 }
@@ -207,12 +209,11 @@ function LoonaPilot() {
   const pilotActive = connected && reservation?.phase === "reserved" && phase === "active" && status?.mode === 1000;
   const folded = status?.posture === 40000;
   const controlsEnabled = pilotActive && !chargeActive && !reservation.program_running;
-  const sample = status?.readings;
-  const age = sample?.battery_age_seconds;
-  const fresh = age != null && age >= 0 && age <= 30;
-  const battery = fresh ? sample?.battery ?? null : null;
+  const age = status?.readings?.battery_age_seconds;
+  const power = loonaBattery(status, connected);
+  const battery = power.batteryStatus.stale ? null : power.battery;
   const allowed = tab === "pilot" && controlsEnabled && !busy && !displaying && status.posture === 50000 &&
-    battery != null && battery >= 20 && !status.media_stopping && status.media?.phase === "connected";
+    battery != null && battery >= MIN_DRIVE_BATTERY && !status.media_stopping && status.media?.phase === "connected";
   const stick = useLoonaStick(allowed, status?.media?.id, reservation?.generation);
   const brake = {
     stopDisabled: !canStop,
@@ -222,7 +223,7 @@ function LoonaPilot() {
   const ready = stick.ready && (stick.busy || (!controlsBusy && status?.drive_state === "stop_sent"));
   const hint = !pilotActive ? labels.startStick : reservation.program_running ? labels.programRunning :
     status.posture !== 50000 ? labels.uprightStick : battery == null ? labels.staleBattery :
-    battery < 20 ? labels.lowBattery : controlsBusy ? labels.displayBusy :
+    battery < MIN_DRIVE_BATTERY ? labels.lowBattery : controlsBusy ? labels.displayBusy :
     status.drive_state !== "stop_sent" ? labels.stopHint : labels.cameraStick;
   const canAct = controlsEnabled && !controlsBusy;
   const showNumber = capabilities?.shows.find(number => number === selectedShow) ?? capabilities?.shows[0];
@@ -249,10 +250,11 @@ function LoonaPilot() {
   const head = capabilities?.pose?.head;
   const drive = status?.drive_state === "moving" ? labels.moving :
     status?.drive_state === "stop_sent" ? labels.stopSent : labels.driveUnknown;
-  const info = chargeActive ? labels.charging : reservation?.program_running ? labels.programRunning : connectionText;
+  const info = power.batteryStatus.charging ? labels.charging : chargeActive ? labels.chargeCycle :
+    reservation?.program_running ? labels.programRunning : connectionText;
 
   return (
-    <RobotPilot title="Loona" connected={pilotActive} battery={battery ?? (chargeActive ? status?.charge_cycle?.battery ?? null : null)}
+    <RobotPilot title="Loona" connected={pilotActive} {...power}
       status={<Badge className={styles.pill} tone={connectionTone} role="status" title={connectionText}>{info}</Badge>}
       headerActions={<>
         <Button size="sm" variant="secondary" disabled={!canRead} onClick={() => void readStatus()}>
@@ -267,12 +269,13 @@ function LoonaPilot() {
         )}
       </>}
       tabs={tabs} activeTab={tab} onTab={setTab} showCamera={programming}
-      camera={<LoonaMedia active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)}
+      camera={batteryOverlay => <LoonaMedia batteryOverlay={batteryOverlay} active={pilotActive} displaying={displaying} previewRecoveryPending={previewRecoveryPending || Boolean(status?.busy)}
         resumePreview={resumePreview} sharedMedia={status?.media} cameraDeviceId={status?.camera_device_id} language={language}
         visible={programming || tab === "pilot"} videoOnly={programming} onFrame={stick.onFrame} driving={stick.busy}
         onReserve={canOpen ? openPilot : undefined} reserveLabel={labels.open}
         onSettings={() => { stick.stopDrive(); setTab("settings"); }} />}
       joystickEnabled={ready} joystickHint={hint} moving={stick.busy || status?.drive_state === "moving"} onStick={stick.onStick}
+      arrowsHaveStop
       arrows={<>
         <DirectionPad label={labels.directions} labels={labels} {...brake}
           enabled={canAct && !folded && status?.movement_token ? capabilities?.movements ?? [] : []}

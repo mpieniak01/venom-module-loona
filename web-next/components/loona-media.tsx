@@ -2,7 +2,7 @@
 
 import { Headphones, Maximize, Mic, SlidersHorizontal, Video, VideoOff } from "lucide-react";
 import Image from "next/image";
-import { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { VisionOverlay } from "@/lib/optional-modules/vision";
 import { Badge } from "@/components/ui/badge";
@@ -95,7 +95,8 @@ const disconnected: LoonaMediaState = {
   talking: false,
 };
 
-export function LoonaMedia({ active, displaying, previewRecoveryPending, resumePreview, language, sharedMedia, cameraDeviceId, videoOnly = false, onFrame, onSettings, onReserve, reserveLabel, visible = true, driving = false }: {
+export function LoonaMedia({ batteryOverlay, active, displaying, previewRecoveryPending, resumePreview, language, sharedMedia, cameraDeviceId, videoOnly = false, onFrame, onSettings, onReserve, reserveLabel, visible = true, driving = false }: {
+  batteryOverlay: ReactNode;
   active: boolean;
   displaying: boolean;
   resumePreview: number;
@@ -236,9 +237,12 @@ export function LoonaMedia({ active, displaying, previewRecoveryPending, resumeP
   return (
     <div className={styles.media} role="group" aria-label={t.title}>
       <div className={styles.preview} ref={preview}>
-        <Badge className={styles.status} tone={tone} role="status" data-live={tone === "success"} title={stateText}>
-          {tone === "success" ? t.live : stateText}
-        </Badge>
+        <div className={styles.indicators}>
+          <Badge className={styles.status} tone={tone} role="status" data-live={tone === "success"} title={stateText}>
+            {tone === "success" ? t.live : stateText}
+          </Badge>
+          {batteryOverlay}
+        </div>
         <Button size="sm" variant="secondary" icon className={styles.expand} disabled={driving}
           aria-label={t.expand} title={t.expand} onClick={() => {
             if (document.fullscreenElement === preview.current) void document.exitFullscreen();
