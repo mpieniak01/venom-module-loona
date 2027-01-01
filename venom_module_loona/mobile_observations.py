@@ -141,7 +141,7 @@ def _received_utc(value: object) -> str | None:
         stamp = datetime.fromisoformat(value)
         if stamp.tzinfo is not None:
             return stamp.astimezone(UTC).isoformat()
-    except ValueError, OverflowError:
+    except (ValueError, OverflowError):
         pass
     return None
 
@@ -217,7 +217,7 @@ def read_archive(manifest: Path) -> dict[str, object]:
     digest = sha256(raw).hexdigest()
     try:
         archive = json.loads(raw)
-    except UnicodeDecodeError, ValueError:
+    except (UnicodeDecodeError, ValueError):
         raise ValueError("invalid_archive_manifest") from None
     if not isinstance(archive, dict) or not isinstance(archive.get("samples"), list):
         raise ValueError("invalid_archive_manifest")

@@ -67,7 +67,8 @@ from venom_module_loona.mobile_observations import read_archive, normalize_obser
 archive = read_archive(Path("/path/to/camera-reference/manifest.json"))
 observations = archive["observations"]
 # Konwersja już odczytanej próbki z LoonaObservationReader:
-evidence = normalize_observation(sample, record_ref="ep-01/frame-01")
+if sample is not None:
+    evidence = normalize_observation(sample, record_ref="ep-01/frame-01")
 ```
 
 Manifest z kamer zawiera `samples`. Rekord `source="loona/rgb"` wskazuje
