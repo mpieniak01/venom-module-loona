@@ -8,7 +8,7 @@ import pytest
 from loona_robot import controller as sdk
 from loona_robot import media
 
-from venom_module_loona import observations
+from venom_module_loona import mobile_observations, observations
 
 # JPEG envelopes are opaque to the bridge. Pixel decoding is a separate step.
 FIRST = b"\xff\xd8first\xff\xd9"
@@ -73,6 +73,12 @@ def test_publication_is_an_age_floor_and_never_a_capture(rig):
         "features": {},
     }
     assert not rig.pilot._tokens and rig.pilot.last_seen == seen
+    evidence = mobile_observations.normalize_observation(sample, record_ref="ep/1")
+    assert evidence["evidence_sha256"] == sample.metadata["origin_id"]
+    assert evidence["image_sha256"] == sample.metadata["origin_id"]
+    assert evidence["publication_age_ms"] == 750.0
+    assert evidence["captured_ms"] is None
+    assert evidence["local_pose"] is None
 
 
 def test_frozen_frame_replay_and_counter_rollback(rig):

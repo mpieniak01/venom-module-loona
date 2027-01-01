@@ -55,6 +55,44 @@ generacji albo powtórzeniu jednego z 64 ostatnio przyjętych JPEG. Czytnik
 sprawdza granice JPEG i limit 512 KiB. Ponowne zakodowanie obrazu może
 zmienić skrót, dlatego świeżość sceny wymaga niezależnego pomiaru.
 
+### Odczyt historii mobilnej (M14)
+
+`venom_module_loona.mobile_observations` normalizuje zapisane dowody dla Vision.
+Funkcje działają lokalnie, bez kontrolera, rezerwacji i bez zapisywania obrazu.
+
+```python
+from pathlib import Path
+from venom_module_loona.mobile_observations import read_archive, normalize_observation
+
+archive = read_archive(Path("/path/to/camera-reference/manifest.json"))
+observations = archive["observations"]
+# Konwersja już odczytanej próbki z LoonaObservationReader:
+evidence = normalize_observation(sample, record_ref="ep-01/frame-01")
+```
+
+Manifest z kamer zawiera `samples`. Rekord `source="loona/rgb"` wskazuje
+lokalny plik JPEG, `bytes`, `sha256` oraz opcjonalne `received_utc` i
+`frame_metadata`. Adapter sprawdza granice JPEG, rozmiar, skrót i przynależność
+pliku do katalogu archiwum. Zwraca skrót manifestu, listę dowodów, błędy
+odrzuconych rekordów (`rejected`) i braki czasowe (`issues`). Identyfikatory
+rekordów muszą spełniać format Vision. Powtórne wpisy o tym samym identyfikatorze
+są odrzucane indywidualnie, aby zachować poprawne rekordy archiwum. Czasy
+w milisekundach podlegają granicy dokładnej reprezentacji liczb całkowitych
+w JSON (2^53 − 1).
+
+Odczyt zachowuje czas odbioru oraz `frame_age_seconds_at_request` przeliczony
+na `publication_age_ms`, jeżeli istnieje. Identyfikator sesji mediów jest
+haszowany. `drive_state` opisuje zapisany stan poleceń sterownika. Nie stanowi
+pomiaru ruchu lub potwierdzenia aktualnej pozy. Dla próbek pasywnego czytnika
+publikacja i odbiór zachowują osobne znaczniki w zegarze monotonicznym hosta,
+ograniczone do generacji sesji mediów.
+
+Brak odometrii i telemetrii sparowanej z klatką jest jawny (`odometry_available`
+i `telemetry_available` są `false` dla tych dowodów). Ekspozycja, położenie,
+kierunek kamery i strefa pozostają nieznane. Każda projekcja na podstawie
+kalibracji oraz kwalifikacja pozy metrycznej należy do Vision i wymaga
+odpowiedniego dowodu dla danej klatki.
+
 ## Sterowanie XR
 
 Sesja WebXR używa `POST /api/loona/v1/teleop` z aktywnym pilotem i identyfikatorem jego podglądu.
