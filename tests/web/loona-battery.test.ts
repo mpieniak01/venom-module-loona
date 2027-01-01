@@ -53,6 +53,8 @@ test("charging requires current mode confirmation even when a cycle is running",
   assert.equal(docked.batteryStatus.charging, true);
   const departed = { ...status(81, 2, 3000), charge_cycle: charging };
   assert.equal(loonaBattery(departed, true).batteryStatus.charging, false);
+  const partial = { ...status(64, 3), charge_cycle: charging };
+  assert.equal(loonaBattery(partial, true).batteryStatus.charging, false);
   for (const phase of ["waiting_for_dock", "releasing", "recovering"] as const) {
     const transition = { ...status(64, 1), charge_cycle: { ...charging, phase } };
     assert.equal(loonaBattery(transition, true).batteryStatus.charging, false);

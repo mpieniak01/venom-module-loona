@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: mpieniak01/Venom
-          ref: 0cc681995ab5ef022e279b6efbc38a68039c371d
+          ref: 0922b44b8b9a2c956a4db1014ce5bac4c0d70afe
           path: host
           persist-credentials: false
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: mpieniak01/Venom
-          ref: 0cc681995ab5ef022e279b6efbc38a68039c371d
+          ref: 0922b44b8b9a2c956a4db1014ce5bac4c0d70afe
           path: host
           persist-credentials: false
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

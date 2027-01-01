@@ -1,6 +1,6 @@
 # Moduł Loony dla Venoma
 
-Wymagany host Venom z ABI modułów 1.12.0 (wprowadzone przez integrację Vision). Przed aktualizacją modułu zaktualizuj hosta.
+Wymagany host Venom zawierający commit `0922b44b8b9a2c956a4db1014ce5bac4c0d70afe` ze wspólnym kokpitem baterii. Przed aktualizacją modułu zaktualizuj hosta.
 
 Moduł udostępnia natywny ekran Loony i montuje wspólny router Loona-Robot w backendzie Venoma.
 

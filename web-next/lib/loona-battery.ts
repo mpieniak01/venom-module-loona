@@ -19,7 +19,7 @@ export function loonaBattery(status: LoonaStatus | null, connected: boolean) {
   const lastCharge = chargeCycleActive(cycle) ? percent(cycle?.battery) : null;
   const battery = sample ?? lastCharge;
   // The SDK can still report phase "charging" after the robot leaves the dock.
-  const mode = status?.mode ?? reading?.mode ?? (cycle?.phase === "charging" ? cycle.mode : null);
+  const mode = status?.mode ?? reading?.mode;
   return {
     battery,
     batteryStatus: { stale: battery !== null && !fresh, charging: fresh && mode === CHARGING_MODE },
