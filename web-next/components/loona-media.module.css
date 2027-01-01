@@ -4,22 +4,33 @@
   container: camera / inline-size;
 }
 
-.status, .expand {
+.indicators {
   position: absolute;
-  top: 10px;
+  inset: 12px 12px auto;
   z-index: 3;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.preview .indicators [data-battery-state] {
+  position: static;
+  flex: none;
+}
+
+.status, .expand {
   color: white;
   background: #041522dc;
   border-radius: 999px;
 }
 
 .status {
-  left: 10px;
-  max-width: 65%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  pointer-events: none;
 }
 
 .status[data-live="true"]::before {
@@ -32,10 +43,18 @@
   border-radius: 50%;
   box-shadow: 0 0 10px #54efb886;
 }
-.preview .expand { right: 10px; height: 40px; width: 40px; padding: 0; }
+.preview .expand {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 3;
+  height: 40px;
+  width: 40px;
+  padding: 0;
+}
 .preview .expand svg { width: 20px; height: 20px; }
 /* Vision supplies inline offsets for its mode and toggle. Leave the live
-   badge and full-screen button clear without resizing the overlay canvas. */
+   badge and battery clear without resizing the overlay canvas. */
 .preview [data-vision="loona"] > button,
 .preview [data-vision="loona"] > div:first-of-type { top: 56px !important; }
 .preview:fullscreen { aspect-ratio: auto; height: 100%; }
@@ -133,7 +152,7 @@
 .overlay {
   position: absolute;
   z-index: 2;
-  inset: auto 8px 8px;
+  inset: auto 8px 8px 58px;
   display: grid;
   gap: 4px;
   pointer-events: none;
